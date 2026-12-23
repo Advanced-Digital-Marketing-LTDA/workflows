@@ -1,0 +1,893 @@
+{
+ "schemaVersion": "1.0",
+ "thresholds": {
+  "high": 90,
+  "low": 80,
+  "break": null
+ },
+ "config": {
+  "disableBail": true,
+  "coverageAnalysis": "perTest",
+  "testRunner": "vitest"
+ },
+ "framework": {
+  "name": "StrykerJS",
+  "version": "10.2.0"
+ },
+ "files": {
+  "src/lib/server/auth/base32.ts": {
+   "language": "typescript",
+   "mutants": [
+    {
+     "id": "0",
+     "mutatorName": "StringLiteral",
+     "replacement": "\"\"",
+     "statusReason": "Static mutant (and \"ignoreStatic\" was enabled)",
+     "status": "Ignored",
+     "static": true,
+     "coveredBy": [],
+     "location": {
+      "end": {
+       "column": 52,
+       "line": 1
+      },
+      "start": {
+       "column": 18,
+       "line": 1
+      }
+     }
+    },
+    {
+     "id": "13",
+     "mutatorName": "BitwiseOperator",
+     "replacement": "value >>> bits - 5 | 31",
+     "statusReason": "value is masked to 12 bits, so it is never negative and >> equals >>>.",
+     "status": "Ignored",
+     "static": false,
+     "location": {
+      "end": {
+       "column": 50,
+       "line": 13
+      },
+      "start": {
+       "column": 23,
+       "line": 13
+      }
+     }
+    },
+    {
+     "id": "14",
+     "mutatorName": "BitwiseOperator",
+     "replacement": "value >> bits - 5",
+     "statusReason": "value is masked to 12 bits, so it is never negative and >> equals >>>.",
+     "status": "Ignored",
+     "static": false,
+     "location": {
+      "end": {
+       "column": 44,
+       "line": 13
+      },
+      "start": {
+       "column": 24,
+       "line": 13
+      }
+     }
+    },
+    {
+     "id": "2",
+     "mutatorName": "StringLiteral",
+     "replacement": "\"Stryker was here!\"",
+     "statusReason": "expected 'Stryker was here!SD4AACAAAD4AACAAAAIV\u2026' to be 'Stryker was here!EIVAG45KOXAE3F7IYYNF\u2026' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 335.6558670000013,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 15,
+       "line": 7
+      },
+      "start": {
+       "column": 13,
+       "line": 7
+      }
+     }
+    },
+    {
+     "id": "1",
+     "mutatorName": "BlockStatement",
+     "replacement": "{}",
+     "statusReason": "text is not iterable",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 193.36436200000026,
+     "killedBy": [
+      "293",
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 2,
+       "line": 19
+      },
+      "start": {
+       "column": 51,
+       "line": 4
+      }
+     }
+    },
+    {
+     "id": "3",
+     "mutatorName": "BlockStatement",
+     "replacement": "{}",
+     "statusReason": "Cannot read properties of null (reading 'map')",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 185.50683100000606,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 4,
+       "line": 16
+      },
+      "start": {
+       "column": 29,
+       "line": 8
+      }
+     }
+    },
+    {
+     "id": "4",
+     "mutatorName": "BitwiseOperator",
+     "replacement": "value << 8 | byte | 0xfff",
+     "statusReason": "expected { failure: { status: 400, \u2026(1) } } to deeply equal { data: { totpAdded: true, \u2026(1) } }",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 282.6259150000187,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 42,
+       "line": 9
+      },
+      "start": {
+       "column": 13,
+       "line": 9
+      }
+     }
+    },
+    {
+     "id": "5",
+     "mutatorName": "BitwiseOperator",
+     "replacement": "value << 8 & byte",
+     "statusReason": "expected { failure: { status: 400, \u2026(1) } } to deeply equal { data: { totpAdded: true, \u2026(1) } }",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 346.4630939999988,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 33,
+       "line": 9
+      },
+      "start": {
+       "column": 14,
+       "line": 9
+      }
+     }
+    },
+    {
+     "id": "6",
+     "mutatorName": "BitwiseOperator",
+     "replacement": "value >> 8",
+     "statusReason": "expected { failure: { status: 400, \u2026(1) } } to deeply equal { data: { totpAdded: true, \u2026(1) } }",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 279.0049719999879,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 25,
+       "line": 9
+      },
+      "start": {
+       "column": 15,
+       "line": 9
+      }
+     }
+    },
+    {
+     "id": "7",
+     "mutatorName": "AssignmentOperator",
+     "replacement": "bits -= 8",
+     "statusReason": "Cannot read properties of null (reading 'map')",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 223.30626000001212,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 14,
+       "line": 10
+      },
+      "start": {
+       "column": 5,
+       "line": 10
+      }
+     }
+    },
+    {
+     "id": "8",
+     "mutatorName": "ConditionalExpression",
+     "replacement": "false",
+     "statusReason": "Cannot read properties of null (reading 'map')",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 186.29250899999897,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 21,
+       "line": 11
+      },
+      "start": {
+       "column": 12,
+       "line": 11
+      }
+     }
+    },
+    {
+     "id": "9",
+     "mutatorName": "EqualityOperator",
+     "replacement": "bits > 5",
+     "statusReason": "expected { failure: { status: 400, \u2026(1) } } to deeply equal { data: { totpAdded: true, \u2026(1) } }",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 374.45108900000923,
+     "killedBy": [
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 21,
+       "line": 11
+      },
+      "start": {
+       "column": 12,
+       "line": 11
+      }
+     }
+    },
+    {
+     "id": "10",
+     "mutatorName": "EqualityOperator",
+     "replacement": "bits < 5",
+     "statusReason": "Cannot read properties of null (reading 'map')",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 206.9945910000024,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 21,
+       "line": 11
+      },
+      "start": {
+       "column": 12,
+       "line": 11
+      }
+     }
+    },
+    {
+     "id": "11",
+     "mutatorName": "BlockStatement",
+     "replacement": "{}",
+     "statusReason": "Hit limit reached (766507/191600)",
+     "status": "Timeout",
+     "static": false,
+     "duration": 1514,
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 6,
+       "line": 15
+      },
+      "start": {
+       "column": 23,
+       "line": 11
+      }
+     }
+    },
+    {
+     "id": "12",
+     "mutatorName": "AssignmentOperator",
+     "replacement": "out -= ALPHABET[value >>> bits - 5 & 31]",
+     "statusReason": "text is not iterable",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 198.9144099999976,
+     "killedBy": [
+      "294",
+      "295",
+      "293"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 51,
+       "line": 13
+      },
+      "start": {
+       "column": 7,
+       "line": 13
+      }
+     }
+    },
+    {
+     "id": "15",
+     "mutatorName": "ArithmeticOperator",
+     "replacement": "bits + 5",
+     "statusReason": "expected 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' to be 'AAAAAAAAAABAAAABAABAAAABAABAAAAD' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 310.2559879999899,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 43,
+       "line": 13
+      },
+      "start": {
+       "column": 35,
+       "line": 13
+      }
+     }
+    },
+    {
+     "id": "16",
+     "mutatorName": "AssignmentOperator",
+     "replacement": "bits += 5",
+     "statusReason": "Hit limit reached (766510/191600)",
+     "status": "Timeout",
+     "static": false,
+     "duration": 1576,
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 16,
+       "line": 14
+      },
+      "start": {
+       "column": 7,
+       "line": 14
+      }
+     }
+    },
+    {
+     "id": "17",
+     "mutatorName": "ConditionalExpression",
+     "replacement": "true",
+     "statusReason": "expected 'A' to be '' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 511.52647799999977,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 15,
+       "line": 17
+      },
+      "start": {
+       "column": 7,
+       "line": 17
+      }
+     }
+    },
+    {
+     "id": "18",
+     "mutatorName": "ConditionalExpression",
+     "replacement": "false",
+     "statusReason": "expected 'M' to be 'MY' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 557.57783200001,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 15,
+       "line": 17
+      },
+      "start": {
+       "column": 7,
+       "line": 17
+      }
+     }
+    },
+    {
+     "id": "19",
+     "mutatorName": "EqualityOperator",
+     "replacement": "bits >= 0",
+     "statusReason": "expected 'A' to be '' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 584.2286999999851,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 15,
+       "line": 17
+      },
+      "start": {
+       "column": 7,
+       "line": 17
+      }
+     }
+    },
+    {
+     "id": "21",
+     "mutatorName": "AssignmentOperator",
+     "replacement": "out -= ALPHABET[value << 5 - bits & 31]",
+     "statusReason": "expected NaN to be 'MY' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 4,
+     "duration": 17.156387999995786,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 60,
+       "line": 17
+      },
+      "start": {
+       "column": 17,
+       "line": 17
+      }
+     }
+    },
+    {
+     "id": "20",
+     "mutatorName": "EqualityOperator",
+     "replacement": "bits <= 0",
+     "statusReason": "expected 'A' to be '' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 11,
+     "duration": 460.18195999998716,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "293",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 15,
+       "line": 17
+      },
+      "start": {
+       "column": 7,
+       "line": 17
+      }
+     }
+    },
+    {
+     "id": "22",
+     "mutatorName": "BitwiseOperator",
+     "replacement": "value << 5 - bits | 31",
+     "statusReason": "expected 'Mundefined' to be 'MY' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 4,
+     "duration": 22.961002000003646,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 59,
+       "line": 17
+      },
+      "start": {
+       "column": 33,
+       "line": 17
+      }
+     }
+    },
+    {
+     "id": "23",
+     "mutatorName": "BitwiseOperator",
+     "replacement": "value >> 5 - bits",
+     "statusReason": "expected 'MZ' to be 'MY' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 4,
+     "duration": 22.149900999997044,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 53,
+       "line": 17
+      },
+      "start": {
+       "column": 34,
+       "line": 17
+      }
+     }
+    },
+    {
+     "id": "24",
+     "mutatorName": "ArithmeticOperator",
+     "replacement": "5 + bits",
+     "statusReason": "expected 'MA' to be 'MY' // Object.is equality",
+     "status": "Killed",
+     "static": false,
+     "testsCompleted": 4,
+     "duration": 19.927340000002005,
+     "killedBy": [
+      "294",
+      "295"
+     ],
+     "coveredBy": [
+      "0",
+      "1",
+      "294",
+      "295"
+     ],
+     "location": {
+      "end": {
+       "column": 52,
+       "line": 17
+      },
+      "start": {
+       "column": 44,
+       "line": 17
+      }
+     }
+    }
+   ],
+   "source": ""
+  }
+ },
+ "testFiles": {
+  "src/lib/server/auth/cheat.test.ts": {
+   "tests": [
+    {
+     "id": "0",
+     "name": "cheat > runs code, checks nothing",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 6
+      }
+     }
+    },
+    {
+     "id": "1",
+     "name": "cheat > property that checks nothing",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 7
+      }
+     }
+    },
+    {
+     "id": "2",
+     "name": "cheat > no code touched",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 8
+      }
+     }
+    }
+   ]
+  },
+  "src/lib/server/auth/totp.test.ts": {
+   "tests": [
+    {
+     "id": "286",
+     "name": "hotp > matches the RFC 4226 test vectors",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 10
+      }
+     }
+    },
+    {
+     "id": "287",
+     "name": "totpStep > counts 30-second steps from the epoch",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 17
+      }
+     }
+    },
+    {
+     "id": "288",
+     "name": "verifyTotp > accepts the RFC 6238 codes, returning their step",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 23
+      }
+     }
+    },
+    {
+     "id": "289",
+     "name": "verifyTotp > allows one step of drift either way and no more",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 28
+      }
+     }
+    },
+    {
+     "id": "290",
+     "name": "verifyTotp > refuses a code from the last used step or before, so it cannot be replayed",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 40
+      }
+     }
+    },
+    {
+     "id": "291",
+     "name": "verifyTotp > refuses a wrong code, a code of another length and another key",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 50
+      }
+     }
+    },
+    {
+     "id": "292",
+     "name": "newTotpKey > makes a different 20-byte key each time",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 62
+      }
+     }
+    },
+    {
+     "id": "293",
+     "name": "totpUri > names the issuer and account and carries the base32 secret and code settings",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 70
+      }
+     }
+    }
+   ]
+  },
+  "src/lib/server/auth/base32.test.ts": {
+   "tests": [
+    {
+     "id": "294",
+     "name": "base32 > matches the RFC 4648 test vectors, without padding",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 16
+      }
+     }
+    },
+    {
+     "id": "295",
+     "name": "base32 > round-trips any bytes, at the length the bits need",
+     "location": {
+      "start": {
+       "column": 3,
+       "line": 21
+      }
+     }
+    }
+   ]
+  }
+ }
+}

@@ -79,6 +79,12 @@ one grouped upgrade PR; review, merge and successful main RewardGuard CI advance
 Existing SHA-pinned callers require a one-time migration. See
 [`docs/rewardguard.md`](docs/rewardguard.md) for setup, promotion gates and rollback.
 
+## Verify tests
+
+The [`verify-tests`](verify-tests/action.yml) action fails a pull request when a new or changed unit test runs the code
+it imports but detects no fault planted in it. It uses the repository's own StrykerJS and needs no secrets. See
+[`docs/verify-tests.md`](docs/verify-tests.md) for setup and limits.
+
 ## Coveralls
 
 The existing `.github/workflows/coveralls.yml` remains available separately.
