@@ -81,9 +81,8 @@ Existing SHA-pinned callers require a one-time migration. See
 
 ## Verify tests
 
-The [`verify-tests`](verify-tests/action.yml) action reads a repository's own StrykerJS report. It fails a pull request
-when a new or changed test runs mutated code but detects no mutant, or when the strict mutation score, which counts
-timeouts as not killed, is too low. It needs no secrets and no install. See
+The [`verify-tests`](verify-tests/action.yml) action fails a pull request when a new or changed unit test runs the code
+it imports but detects no fault planted in it. It uses the repository's own StrykerJS and needs no secrets. See
 [`docs/verify-tests.md`](docs/verify-tests.md) for setup and limits.
 
 ## Coveralls

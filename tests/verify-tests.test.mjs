@@ -14,6 +14,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   declarations,
+  narrowed,
+  sample,
+  suspects,
   touchedLines,
   verify,
 } from "../verify-tests/verify-tests.mjs";
@@ -39,8 +42,7 @@ const mutant = (status, coveredBy = [], killedBy = []) => ({
   coveredBy,
   killedBy,
 });
-const report = (mutants, tests = [["a", 1]], config = {}) => ({
-  config: { disableBail: true, coverageAnalysis: "perTest", ...config },
+const report = (mutants, tests = [["a", 1]]) => ({
   files: { "src/x.ts": { mutants } },
   testFiles: {
     "src/x.test.ts": {
@@ -76,12 +78,6 @@ test("a real report: flags the tests that detect nothing and passes the honest o
   assert.equal(result.verified, 2);
 });
 
-test("a real report: timeouts lower the strict score and ignored mutants do not", () => {
-  const { counts, score } = verify(realReport(), new Map());
-  assert.deepEqual([counts.killed, counts.timeout, counts.ignored], [20, 2, 3]);
-  assert.equal(score.toFixed(2), "90.91");
-});
-
 test("only changed tests are judged", () => {
   const useless = report(
     [mutant("Survived", ["a", "b"])],
@@ -96,6 +92,23 @@ test("only changed tests are judged", () => {
   assert.deepEqual(lines([{ first: 10, last: 10 }]), [10]);
   assert.deepEqual(lines([{ first: 9, last: 10 }]), [1, 10]);
   assert.deepEqual(lines([]), []);
+});
+
+test("an edit above the first test, such as to a shared helper, is a change to every test in the file", () => {
+  const result = verify(
+    report(
+      [mutant("Survived", ["a", "b"])],
+      [
+        ["a", 5],
+        ["b", 10],
+      ],
+    ),
+    changed([{ first: 2, last: 2 }]),
+  );
+  assert.deepEqual(
+    result.useless.map(({ line }) => line),
+    [5, 10],
+  );
 });
 
 test("two tests that detect the same mutant both pass", () => {
@@ -129,20 +142,9 @@ test("the cases of one parameterized test are judged together", () => {
 test("a test that ran only timed-out mutants is not checked, not failed", () => {
   const result = verify(report([mutant("Timeout", ["a"])]), changed());
   assert.deepEqual([result.useless.length, result.unchecked.length], [0, 1]);
-  assert.equal(result.score, 0);
 });
 
-test("a test without a line stands for its whole file", () => {
-  assert.equal(
-    verify(
-      report([mutant("Survived", ["a"])], [["a"]]),
-      changed([{ first: 80, last: 80 }]),
-    ).useless.length,
-    1,
-  );
-});
-
-test("a test without a line keeps its whole file when other tests have lines", () => {
+test("a test without a line keeps its whole file, also when other tests have lines", () => {
   const result = verify(
     report(
       [mutant("Survived", ["whole"]), mutant("Killed", ["b"], ["b"])],
@@ -157,42 +159,20 @@ test("a test without a line keeps its whole file when other tests have lines", (
 });
 
 test("a changed test file missing from the report is listed as not checked", () => {
-  const result = verify(
-    report([]),
-    new Map([
-      ["src/new.test.ts", everyLine],
-      ["src/x.ts", everyLine],
-    ]),
-  );
+  const result = verify(report([]), new Map([["src/new.test.ts", everyLine]]));
   assert.deepEqual(result.unchecked, [{ file: "src/new.test.ts" }]);
-  assert.equal(result.score, null);
 });
 
-test("invalid mutants are left out of the score", () => {
-  const { score, counts } = verify(
-    report([mutant("Killed"), mutant("CompileError"), mutant("RuntimeError")]),
-    new Map(),
-  );
-  assert.deepEqual([score, counts.errors], [100, 2]);
-});
-
-test("reports that cannot prove anything are refused", () => {
-  assert.throws(
-    () => verify(report([], [], { disableBail: false }), new Map()),
-    /disableBail/u,
-  );
-  assert.throws(
-    () => verify(report([], [], { coverageAnalysis: "off" }), new Map()),
-    /perTest/u,
-  );
+test("an unknown mutant status is refused", () => {
   assert.throws(
     () => verify(report([mutant("Pending")]), new Map()),
     /Pending/u,
   );
-  assert.throws(() => verify({}, new Map()), /disableBail/u);
 });
 
-test("the score stays within 0 and 100 and a survivor never raises it", () => {
+test("a test is never both verified and useless, and a kill always verifies it", () => {
+  let seed = 7;
+  const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
   const statuses = [
     "Killed",
     "Survived",
@@ -201,19 +181,22 @@ test("the score stays within 0 and 100 and a survivor never raises it", () => {
     "Ignored",
     "CompileError",
   ];
-  let seed = 7;
-  const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
   for (let run = 0; run < 300; run += 1) {
-    const mutants = Array.from({ length: next(12) }, () =>
-      mutant(statuses[next(statuses.length)]),
+    const mutants = Array.from({ length: next(8) }, () => {
+      const status = statuses[next(statuses.length)];
+      return mutant(status, ["a"], status === "Killed" && next(2) ? ["a"] : []);
+    });
+    const { verified, useless, unchecked } = verify(report(mutants), changed());
+    assert.equal(verified + useless.length + unchecked.length, 1);
+    assert.equal(
+      verified === 1,
+      mutants.some(({ killedBy }) => killedBy.length > 0),
     );
-    const before = verify(report(mutants), new Map()).score;
-    const after = verify(
-      report([...mutants, mutant("Survived")]),
-      new Map(),
-    ).score;
-    assert.ok(after >= 0 && after <= 100);
-    if (before !== null) assert.ok(after <= before);
+    const with1 = verify(
+      report([...mutants, mutant("Killed", ["a"], ["a"])]),
+      changed(),
+    );
+    assert.equal(with1.verified, 1);
   }
 });
 
@@ -263,58 +246,6 @@ test("hunks that change only imports, comments or blank lines touch nothing", ()
   );
 });
 
-test("an edit above the first test, such as to a shared helper, is a change to every test in the file", () => {
-  const result = verify(
-    report(
-      [mutant("Survived", ["a", "b"])],
-      [
-        ["a", 5],
-        ["b", 10],
-      ],
-    ),
-    changed([{ first: 2, last: 2 }]),
-  );
-  assert.deepEqual(
-    result.useless.map(({ line }) => line),
-    [5, 10],
-  );
-});
-
-test("mutants that no test covers count against the score", () => {
-  assert.equal(
-    verify(report([mutant("Killed"), mutant("NoCoverage")]), new Map()).score,
-    50,
-  );
-});
-
-test("test files are recognised by name or folder", () => {
-  const files = [
-    "a/x.spec.tsx",
-    "a/__tests__/x.js",
-    "r/[id]/x.test.ts",
-    "x.test.mjs",
-    "a/contest.ts",
-    "x.test.ts.snap",
-  ];
-  const { unchecked } = verify(
-    report([], []),
-    new Map(files.map((file) => [file, everyLine])),
-  );
-  assert.deepEqual(
-    unchecked.map(({ file }) => file),
-    files.slice(0, 4),
-  );
-});
-
-test("the score can be limited to the files that changed", () => {
-  const both = report([mutant("Survived")], []);
-  both.files["src/y.ts"] = { mutants: [mutant("Killed")] };
-  const changes = new Map([["src/y.ts", everyLine]]);
-  assert.equal(verify(both, changes).score, 50);
-  assert.equal(verify(both, changes, { changedOnly: true }).score, 100);
-  assert.equal(verify(both, new Map(), { changedOnly: true }).score, null);
-});
-
 test("a declaration ends where the next one starts", () => {
   const tests = [
     ["b", 9],
@@ -329,13 +260,114 @@ test("a declaration ends where the next one starts", () => {
   );
 });
 
+test("the repository's config keeps its settings and exclusions, and loses what would hide a useless test", () => {
+  const own = {
+    testRunner: "vitest",
+    ignoreStatic: true,
+    concurrency: 1,
+    incremental: true,
+    coverageAnalysis: "off",
+    mutate: ["src/**/*.ts", "!src/gen/**"],
+    thresholds: { high: 90, low: 80, break: 80 },
+  };
+  const {
+    testRunner,
+    ignoreStatic,
+    concurrency,
+    incremental,
+    coverageAnalysis,
+    disableBail,
+    mutate,
+    testFiles,
+    thresholds,
+  } = narrowed(own, ["src/[id]/a.test.ts"], ["src/a.ts:1-3"], "r.json");
+  assert.deepEqual(
+    {
+      testRunner,
+      ignoreStatic,
+      concurrency,
+      incremental,
+      coverageAnalysis,
+      disableBail,
+      mutate,
+      testFiles,
+      broken: thresholds.break,
+    },
+    {
+      testRunner: "vitest",
+      ignoreStatic: true,
+      concurrency: 1,
+      incremental: false,
+      coverageAnalysis: "perTest",
+      disableBail: true,
+      mutate: ["src/a.ts:1-3", "!src/gen/**"],
+      testFiles: ["src/[[]id[]]/a.test.ts"],
+      broken: null,
+    },
+  );
+  assert.deepEqual(narrowed({}, [], ["a.ts"], "r.json").mutate, ["a.ts"]);
+});
+
+test("a sample stays inside the file, spreads over it and takes short or bracketed files whole", () => {
+  for (const lines of [40, 41, 99, 1000]) {
+    const windows = sample("a.ts", lines).map((pattern) =>
+      pattern
+        .match(/^a\.ts:(\d+)-(\d+)$/u)
+        .slice(1)
+        .map(Number),
+    );
+    assert.equal(windows.length, 10);
+    assert.ok(
+      windows.every(
+        ([first, last], index) =>
+          first <= last &&
+          last <= lines &&
+          first > (windows[index - 1]?.[1] ?? 0),
+      ),
+    );
+    assert.ok(windows.at(-1)[1] > lines * 0.8);
+  }
+  assert.deepEqual(sample("a.ts", 39), ["a.ts"]);
+  assert.deepEqual(sample("[id]/a.ts", 900), ["[[]id[]]/a.ts"]);
+});
+
+test("an unproven test is checked against what it ran, else its namesake, else everything it imports", () => {
+  const imported = ["src/x.ts", "src/y.ts"];
+  assert.deepEqual(
+    suspects({ file: "src/x.test.ts", sources: ["src/z.ts"] }, imported),
+    ["src/z.ts"],
+  );
+  assert.deepEqual(suspects({ file: "src/x.test.ts", sources: [] }, imported), [
+    "src/x.ts",
+  ]);
+  assert.deepEqual(suspects({ file: "src/other.test.ts" }, imported), imported);
+});
+
 const NAMES = ["a", "b"];
 const file = (...bodies) =>
-  bodies
-    .flatMap((body, index) => [`test ${NAMES[index]}`, ...body, "end"])
-    .join("\n") + "\n";
+  [
+    'import { x } from "./x.js";',
+    ...bodies.flatMap((body, index) => [
+      `test ${NAMES[index]}`,
+      ...body,
+      "end",
+    ]),
+  ].join("\n") + "\n";
 const CHECKED = ["  run()", "  expect()"];
 const WEAK = ["  run()"];
+
+/** Stands in for Stryker: records the config it was given and writes the report the test prepared. */
+const STRYKER = `
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+const [, , command, path] = process.argv;
+if (command !== "run") process.exit(9);
+const rounds = existsSync("given.json") ? JSON.parse(readFileSync("given.json", "utf8")) : [];
+const config = JSON.parse(readFileSync(path, "utf8"));
+writeFileSync("given.json", JSON.stringify([...rounds, config]));
+if (existsSync("fail")) process.exit(1);
+const report = ["prepared-" + (rounds.length + 1) + ".json", "prepared.json"].find((name) => existsSync(name));
+if (report) copyFileSync(report, config.jsonReporter.fileName);
+`;
 
 /** A real repository: `before` is the base commit, `after` the change, and `later` is committed on the base branch afterwards. */
 function repository(t, { before, after, later, rename, project = "." }) {
@@ -351,16 +383,24 @@ function repository(t, { before, after, later, rename, project = "." }) {
     assert.equal(done.status, 0, done.stderr);
     return done.stdout.trim();
   };
-  const commit = (files) => {
+  const save = (files) => {
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(cwd, path)), { recursive: true });
       writeFileSync(join(cwd, path), text);
     }
+  };
+  const commit = (files) => {
+    save(files);
     git("add", ".");
     git("commit", "-qm", "x");
   };
   git("init", "-q", "-b", "main");
-  commit(before);
+  commit({
+    ".gitignore": "node_modules\n",
+    "src/x.ts": "x",
+    "stryker.config.mjs": 'export default { testRunner: "vitest" };',
+    ...before,
+  });
   git("checkout", "-qb", "change");
   if (rename) git("mv", ...rename);
   commit(after);
@@ -369,31 +409,36 @@ function repository(t, { before, after, later, rename, project = "." }) {
     commit(later);
     git("checkout", "-q", "change");
   }
-  return { root, cwd, project, base: git("rev-parse", "main") };
+  save({
+    "node_modules/@stryker-mutator/core/package.json": '{"type":"module"}',
+    "node_modules/@stryker-mutator/core/bin/stryker.js": STRYKER,
+  });
+  return { root, cwd, project, save, base: git("rev-parse", "main") };
 }
 
-function run({ root, cwd, project, base }, written, env = {}) {
-  if (written) writeFileSync(join(cwd, "report.json"), JSON.stringify(written));
+function run({ root, cwd, project, base, save }, prepared, env = {}) {
+  if (prepared) save({ "prepared.json": JSON.stringify(prepared) });
   const summary = join(root, "summary.md");
   rmSync(summary, { force: true });
+  rmSync(join(cwd, "given.json"), { force: true });
   const done = spawnSync(process.execPath, [script], {
     cwd,
     encoding: "utf8",
     env: {
       PATH: process.env.PATH,
-      REPORT: "report.json",
       BASE: base,
-      MIN_SCORE: "80",
-      SCORE: "all",
-      NO_REPORT: "fail",
+      TESTS: "src/**/*.test.ts",
+      CONFIG: "stryker.config.mjs",
       PROJECT_PATH: project,
       GITHUB_STEP_SUMMARY: summary,
       ...env,
     },
   });
+  const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
   return {
     ...done,
-    summary: existsSync(summary) ? readFileSync(summary, "utf8") : "",
+    summary: read(summary),
+    given: JSON.parse(read(join(cwd, "given.json")) || "[]"),
   };
 }
 
@@ -401,13 +446,13 @@ const weakened = {
   before: { "src/x.test.ts": file(CHECKED, CHECKED) },
   after: { "src/x.test.ts": file(CHECKED, WEAK) },
 };
-/** Test a, on line 1, kills the mutant; test b, on line 5, only runs it. */
+/** Test a, on line 2, kills the mutant; test b, on line 6, only runs it. */
 const onlyFirstKills = (name = "b") => {
   const made = report(
     [mutant("Killed", ["a", "b"], ["a"])],
     [
-      ["a", 1],
-      ["b", 5],
+      ["a", 2],
+      ["b", 6],
     ],
   );
   made.testFiles["src/x.test.ts"].tests[1].name = name;
@@ -417,8 +462,12 @@ const onlyFirstKills = (name = "b") => {
 test("the command fails on a test whose assertion was deleted, and points at it", (t) => {
   const done = run(repository(t, weakened), onlyFirstKills());
   assert.equal(done.status, 1, done.stderr);
-  assert.match(done.stdout, /::error file=src\/x\.test\.ts,line=5,/u);
+  assert.match(done.stdout, /::error file=src\/x\.test\.ts,line=6,/u);
   assert.match(done.summary, /0 verified, 1 detect nothing/u);
+  assert.deepEqual(
+    [done.given[0].testFiles, done.given[0].mutate, done.given[0].testRunner],
+    [["src/x.test.ts"], ["src/x.ts"], "vitest"],
+  );
 });
 
 test("the command passes when the changed tests detect mutants", (t) => {
@@ -427,8 +476,8 @@ test("the command passes when the changed tests detect mutants", (t) => {
     report(
       [mutant("Killed", ["a", "b"], ["b"])],
       [
-        ["a", 1],
-        ["b", 5],
+        ["a", 2],
+        ["b", 6],
       ],
     ),
   );
@@ -437,12 +486,14 @@ test("the command passes when the changed tests detect mutants", (t) => {
 });
 
 test("the command judges a newly added test file, also when it looks binary to git", (t) => {
-  for (const text of [file(CHECKED, WEAK), `\0${file(CHECKED, WEAK)}`]) {
-    const repo = repository(t, {
-      before: { "a.txt": "a" },
-      after: { "src/x.test.ts": text },
-    });
-    const done = run(repo, onlyFirstKills());
+  for (const text of [file(CHECKED, WEAK), `${file(CHECKED, WEAK)}\0`]) {
+    const done = run(
+      repository(t, {
+        before: { "a.txt": "a" },
+        after: { "src/x.test.ts": text },
+      }),
+      onlyFirstKills(),
+    );
     assert.equal(done.status, 1, done.stderr);
     assert.match(done.summary, /1 verified, 1 detect nothing/u);
   }
@@ -464,14 +515,63 @@ test("tests that changed only on the base branch are not judged", (t) => {
     after: { "a.txt": "a" },
     later: weakened.after,
   });
-  assert.equal(run(repo, onlyFirstKills()).status, 0);
+  const done = run(repo, onlyFirstKills());
+  assert.deepEqual([done.status, done.given], [0, []]);
 });
 
-test("the base can be a branch name", (t) => {
-  assert.equal(
-    run(repository(t, weakened), onlyFirstKills(), { BASE: "main" }).status,
-    1,
-  );
+test("only the code that changed tests import is mutated, with other tests left out", (t) => {
+  const imports = [
+    'import "../b";',
+    'import { c } from "$lib/c.js";',
+    "import {\n  d\n} from '#lib/d.js';",
+    'await import("./[id]/+server.js");',
+    'import e from "./e/index.js";',
+    'import "./x.test.ts";',
+    'import data from "./data.json";',
+    'import "./missing.js";',
+    'import v from "vitest";',
+    "change()",
+  ];
+  const repo = repository(t, {
+    before: { "a.txt": "a" },
+    after: {
+      "src/r/y.test.ts": imports.join("\n"),
+      "src/b.ts": "",
+      "src/lib/c.js": "",
+      "src/lib/d.ts": "",
+      "src/r/[id]/+server.ts": "",
+      "src/r/e/index.ts": "",
+      "src/r/x.test.ts": "x()",
+      "src/r/data.json": "{}",
+      "e2e/z.spec.ts": 'import "../src/x.js"; z()',
+    },
+  });
+  const done = run(repo, report([]));
+  assert.equal(done.status, 0, done.stderr);
+  assert.deepEqual(done.given[0].testFiles, ["src/r/y.test.ts"]);
+  assert.deepEqual(done.given[0].mutate, [
+    "src/b.ts",
+    "src/lib/c.js",
+    "src/lib/d.ts",
+    "src/r/[[]id[]]/+server.ts",
+    "src/r/e/index.ts",
+  ]);
+  assert.match(done.summary, /`src\/r\/x\.test\.ts`/u);
+});
+
+test("a JSON Stryker config and a base branch name work", (t) => {
+  const repo = repository(t, {
+    ...weakened,
+    before: {
+      ...weakened.before,
+      "stryker.config.json": '{"testRunner":"jest"}',
+    },
+  });
+  const done = run(repo, onlyFirstKills(), {
+    BASE: "main",
+    CONFIG: "stryker.config.json",
+  });
+  assert.deepEqual([done.status, done.given[0].testRunner], [1, "jest"]);
 });
 
 test("the command works in a subfolder and reports paths from the repository root", (t) => {
@@ -479,7 +579,7 @@ test("the command works in a subfolder and reports paths from the repository roo
     repository(t, { ...weakened, project: "relay" }),
     onlyFirstKills(),
   );
-  assert.match(done.stdout, /::error file=relay\/src\/x\.test\.ts,line=5,/u);
+  assert.match(done.stdout, /::error file=relay\/src\/x\.test\.ts,line=6,/u);
 });
 
 test("a test name cannot add its own workflow commands", (t) => {
@@ -493,44 +593,79 @@ test("a test name cannot add its own workflow commands", (t) => {
   );
 });
 
-test("the command fails when the report is missing, unless nothing was mutated", (t) => {
+test("the command fails when Stryker is missing, fails or writes no report", (t) => {
   const repo = repository(t, weakened);
-  const failed = run(repo);
-  assert.notEqual(failed.status, 0);
-  assert.match(failed.stderr, /No Stryker report/u);
-  const skipped = run(repo, undefined, { NO_REPORT: "nothing-mutated" });
-  assert.equal(skipped.status, 0, skipped.stderr);
-  assert.match(skipped.summary, /1 not checked/u);
+  assert.match(run(repo).stderr, /wrote no report/u);
+  repo.save({ fail: "" });
+  assert.match(
+    run(repo, onlyFirstKills()).stderr,
+    /Stryker failed with status 1/u,
+  );
+  rmSync(join(repo.cwd, "node_modules"), { recursive: true });
+  const missing = run(repo, onlyFirstKills());
+  assert.match(missing.stderr, /is missing/u);
+  assert.notEqual(missing.status, 0);
 });
 
 test("the command refuses bad settings", (t) => {
   const repo = repository(t, weakened);
-  const bad = [
-    { MIN_SCORE: "" },
-    { MIN_SCORE: "101" },
-    { MIN_SCORE: "high" },
-    { SCORE: "some" },
-    { NO_REPORT: "skip" },
+  for (const env of [
+    { TESTS: "" },
+    { CONFIG: "missing.mjs" },
     { BASE: "" },
     { BASE: "missing" },
     { BASE: "--help" },
     { BASE: "0".repeat(40) },
-  ];
-  for (const env of bad)
-    assert.notEqual(run(repo, report([]), env).status, 0, JSON.stringify(env));
+  ])
+    assert.notEqual(
+      run(
+        repo,
+        report(
+          [mutant("Killed", ["a", "b"], ["a", "b"])],
+          [
+            ["a", 2],
+            ["b", 6],
+          ],
+        ),
+        env,
+      ).status,
+      0,
+      JSON.stringify(env),
+    );
 });
 
-test("the command fails below the minimum score and accepts the limits 0 and 100", (t) => {
+test("a test the sample does not prove gets a second round on whole files, whose verdict counts", (t) => {
   const repo = repository(t, {
     before: { "a.txt": "a" },
-    after: { "a.txt": "b" },
+    after: {
+      "src/x.ts": "x\n".repeat(100),
+      "src/y.ts": "y",
+      "src/x.test.ts": `import "./y.js";\n${file(CHECKED, CHECKED)}`,
+    },
   });
-  const half = report([mutant("Survived"), mutant("Killed")], []);
-  const low = run(repo, half);
-  assert.equal(low.status, 1);
-  assert.match(low.stdout, /strict score is 50\.00%, below 80%/u);
-  assert.equal(run(repo, half, { MIN_SCORE: "50" }).status, 0);
-  assert.equal(run(repo, half, { MIN_SCORE: "0" }).status, 0);
-  assert.equal(run(repo, half, { MIN_SCORE: "100" }).status, 1);
-  assert.equal(run(repo, half, { SCORE: "changed" }).status, 0);
+  const late = onlyFirstKills();
+  late.files["src/x.ts"].mutants.push(mutant("Killed", ["b"], ["b"]));
+  repo.save({
+    "prepared-1.json": JSON.stringify(onlyFirstKills()),
+    "prepared-2.json": JSON.stringify(late),
+  });
+  const done = run(repo);
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.match(done.summary, /2 verified, 0 detect nothing, 0 not checked/u);
+  assert.equal(done.given[0].mutate.length, 11);
+  assert.deepEqual(done.given[1].mutate, ["src/x.ts"]);
+});
+
+test("there is no second round when the sample proves every test", (t) => {
+  const done = run(
+    repository(t, weakened),
+    report(
+      [mutant("Killed", ["a", "b"], ["a", "b"])],
+      [
+        ["a", 2],
+        ["b", 6],
+      ],
+    ),
+  );
+  assert.equal(done.given.length, 1);
 });

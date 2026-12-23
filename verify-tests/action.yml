@@ -1,28 +1,20 @@
 name: Verify tests
-description: Fail when a new or changed test runs mutated code but detects no mutant, or when the strict mutation score is too low.
+description: Fail when a new or changed unit test runs the code it imports but detects no fault planted in it.
 inputs:
   base:
     description: Commit SHA or remote branch to compare with, such as origin/main. Check out with fetch-depth 0.
     required: true
-  min-score:
-    description: Lowest allowed strict mutation score, 0 to 100. Timeouts count as not killed.
+  tests:
+    description: Glob of the unit test files Stryker's runner can run, relative to working-directory. Leave browser tests out.
     required: true
-  score:
-    description: "'all' scores every mutant in the report; 'changed' scores only the mutants in files changed since base."
+  config:
+    description: The repository's Stryker config file, relative to working-directory.
     required: false
-    default: all
-  report:
-    description: Path of the Stryker JSON report, relative to working-directory.
-    required: false
-    default: reports/mutation/mutation.json
+    default: stryker.config.mjs
   working-directory:
-    description: Folder that Stryker ran in, relative to the repository root.
+    description: Folder with the package.json that installs Stryker, relative to the repository root.
     required: false
     default: "."
-  if-no-report:
-    description: "'fail', or 'nothing-mutated' when an earlier step that must succeed skips Stryker because no source file changed."
-    required: false
-    default: fail
 runs:
   using: composite
   steps:
@@ -30,10 +22,8 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         BASE: ${{ inputs.base }}
-        MIN_SCORE: ${{ inputs.min-score }}
-        SCORE: ${{ inputs.score }}
-        REPORT: ${{ inputs.report }}
-        NO_REPORT: ${{ inputs.if-no-report }}
+        TESTS: ${{ inputs.tests }}
+        CONFIG: ${{ inputs.config }}
         PROJECT_PATH: ${{ inputs.working-directory }}
         SCRIPT: ${{ github.action_path }}/verify-tests.mjs
       run: node "$SCRIPT"
