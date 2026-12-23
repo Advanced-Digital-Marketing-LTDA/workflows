@@ -163,6 +163,21 @@ test("a changed test file missing from the report is listed as not checked", () 
   assert.deepEqual(result.unchecked, [{ file: "src/new.test.ts" }]);
 });
 
+test("a report is refused when Stryker ran none of the tests that cover a mutant", () => {
+  const silent = { ...mutant("Survived", ["a"]), testsCompleted: 0 };
+  assert.throws(() => verify(report([silent]), changed()), /prove nothing/u);
+  assert.equal(
+    verify(report([{ ...silent, testsCompleted: 1 }]), changed()).useless
+      .length,
+    1,
+  );
+  assert.equal(
+    verify(report([{ ...silent, status: "Ignored" }]), changed()).unchecked
+      .length,
+    1,
+  );
+});
+
 test("an unknown mutant status is refused", () => {
   assert.throws(
     () => verify(report([mutant("Pending")]), new Map()),
@@ -655,7 +670,7 @@ test("a test the sample does not prove gets a second round on whole files, whose
     after: {
       "src/x.ts": "x\n".repeat(100),
       "src/y.ts": "y",
-      "src/x.test.ts": `import "./y.js";\n${file(CHECKED, CHECKED)}`,
+      "src/x.test.ts": `import { test } from "vitest";\nimport "./y.js";\n${file(CHECKED, CHECKED)}`,
     },
   });
   const late = onlyFirstKills();
@@ -686,4 +701,37 @@ test("there is no second round when the sample proves every test", (t) => {
     ),
   );
   assert.equal(done.given.length, 1);
+});
+
+test("a test file that does not use Vitest is left as it is in the second round", (t) => {
+  const repo = repository(t, weakened);
+  const done = run(repo, onlyFirstKills());
+  assert.equal(done.given.length, 2);
+  assert.equal(
+    done.given[1].texts[0],
+    readFileSync(join(repo.cwd, "src/x.test.ts"), "utf8"),
+  );
+});
+
+test("a test named by its path in Stryker's temporary folder is followed into the second round", (t) => {
+  const repo = repository(t, weakened);
+  const named = (folder) => {
+    const made = report([mutant("Survived", ["a"])], [["a"]]);
+    made.testFiles["src/x.test.ts"].tests[0].name =
+      `/w/.stryker-tmp/sandbox-${folder}/src/x.test.ts`;
+    return JSON.stringify(made);
+  };
+  repo.save({ "prepared-1.json": named("aa"), "prepared-2.json": named("bb") });
+  const done = run(repo);
+  assert.equal(done.status, 1, done.stderr);
+  assert.match(done.stdout, /::"src\/x\.test\.ts" runs 1 mutant/u);
+});
+
+test("the command fails when a test goes missing in the second round", (t) => {
+  const repo = repository(t, weakened);
+  repo.save({
+    "prepared-1.json": JSON.stringify(onlyFirstKills()),
+    "prepared-2.json": JSON.stringify(onlyFirstKills("renamed")),
+  });
+  assert.match(run(repo).stderr, /judged 0 test\(s\) instead of 1/u);
 });

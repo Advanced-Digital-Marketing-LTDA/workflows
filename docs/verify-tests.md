@@ -26,7 +26,9 @@ the unproven tests: for its duration, a hook that skips the others is appended t
 
 ## Set up a repository
 
-The repository needs StrykerJS with its Vitest or Jest runner. In a pull request job that has already installed the
+The repository needs StrykerJS with a test runner plugin that reports each test, such as Vitest's. Vitest 5 needs
+`@stryker-mutator/vitest-runner` 10.1.1 or later: older versions silently run no test inside a `describe` block, and the
+action then stops with an error instead of judging. In a pull request job that has already installed the
 packages and started any services the unit tests need, check out with `fetch-depth: 0` and add:
 
 ```yaml

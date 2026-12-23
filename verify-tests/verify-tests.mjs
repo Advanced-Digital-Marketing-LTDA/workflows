@@ -51,7 +51,9 @@ export function touchedLines(diff) {
 export function declarations(testFile) {
   const byLine = new Map();
   const wholeFile = [];
-  for (const { id, name, location } of testFile.tests) {
+  for (const { id, name: given, location } of testFile.tests) {
+    // The TAP runner names a test by its path in Stryker's temporary folder, which differs in each run.
+    const name = given.replace(/^.*\/sandbox-[^/]+\//u, "");
     if (!location) {
       wholeFile.push({ first: 0, last: Infinity, ids: [id], names: [name] });
       continue;
@@ -80,9 +82,15 @@ const isEvidence = ({ status }) => status === "Killed" || status === "Survived";
  */
 function evidence(report) {
   const mutants = Object.values(report.files).flatMap((file) => file.mutants);
-  for (const { id, status } of mutants)
+  for (const mutant of mutants) {
+    const { id, status, coveredBy = [], testsCompleted } = mutant;
     if (!STATUSES.has(status))
       throw new Error(`Mutant ${id} has the unexpected status ${status}.`);
+    if (isEvidence(mutant) && coveredBy.length > 0 && testsCompleted === 0)
+      throw new Error(
+        `Stryker ran none of the ${coveredBy.length} test(s) that cover mutant ${id}, so its results prove nothing. Its test runner plugin does not fit the installed test runner; update the plugin.`,
+      );
+  }
   const tally = (key) => {
     const counts = new Map();
     for (const id of mutants
@@ -251,12 +259,16 @@ verifyTestsHook((context) => {
 });
 `;
 
-/** Runs `action` while the open test files hold only their open tests, then puts the files back. */
+const USES_VITEST = /\bfrom\s*["']vitest["']/u;
+
+/** Runs `action` while the open Vitest files hold only their open tests, then puts the files back. */
 function withOnly(open, action) {
-  const originals = [...open.keys()].map((file) => [file, readFileSync(file)]);
+  const originals = [...open.keys()]
+    .map((file) => [file, readFileSync(file)])
+    .filter(([, content]) => USES_VITEST.test(content));
   try {
-    for (const [file, names] of open)
-      appendFileSync(file, onlyTests([...names]));
+    for (const [file] of originals)
+      appendFileSync(file, onlyTests([...open.get(file)]));
     return action();
   } finally {
     for (const [file, content] of originals) writeFileSync(file, content);
@@ -292,13 +304,20 @@ function judge(changes, planned, config) {
   if (open.size === 0) return first;
   const files = [...open.keys()];
   const rerun = () => runStryker(config, files, importedBy(files).map(literal));
-  const report =
-    config.testRunner === "vitest" ? withOnly(open, rerun) : rerun();
+  const report = withOnly(open, rerun);
   const second = verify(
     report,
     new Map(files.map((file) => [file, changes.get(file)])),
     open,
   );
+  const judged =
+    second.verified + second.useless.length + second.unchecked.length;
+  const expected =
+    first.useless.length + first.unchecked.filter(({ names }) => names).length;
+  if (judged !== expected)
+    throw new Error(
+      `The second round judged ${judged} test(s) instead of ${expected}.`,
+    );
   return {
     useless: second.useless,
     unchecked: [
