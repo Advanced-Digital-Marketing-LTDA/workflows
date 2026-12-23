@@ -2,11 +2,15 @@ name: Verify tests
 description: Fail when a new or changed test runs mutated code but detects no mutant, or when the strict mutation score is too low.
 inputs:
   base:
-    description: Full SHA of the commit to compare with. Check out with fetch-depth 0.
+    description: Commit SHA or remote branch to compare with, such as origin/main. Check out with fetch-depth 0.
     required: true
   min-score:
     description: Lowest allowed strict mutation score, 0 to 100. Timeouts count as not killed.
     required: true
+  score:
+    description: "'all' scores every mutant in the report; 'changed' scores only the mutants in files changed since base."
+    required: false
+    default: all
   report:
     description: Path of the Stryker JSON report, relative to working-directory.
     required: false
@@ -27,6 +31,7 @@ runs:
       env:
         BASE: ${{ inputs.base }}
         MIN_SCORE: ${{ inputs.min-score }}
+        SCORE: ${{ inputs.score }}
         REPORT: ${{ inputs.report }}
         NO_REPORT: ${{ inputs.if-no-report }}
         PROJECT_PATH: ${{ inputs.working-directory }}

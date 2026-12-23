@@ -12,14 +12,22 @@ const isTestFile = (file) =>
   file.split("/").includes("__tests__") || TEST_FILE.test(file);
 const GIT = "/usr/bin/git";
 
+/** A changed line that cannot change what a test checks: blank, a comment or an import. */
+const QUIET = /^[+-]\s*(?:$|\/\/|\/?\*|import\b)/u;
+
 /** The lines of the new version that a zero-context diff touched. A pure deletion touches the line it follows. */
 export function touchedLines(diff) {
-  return [...diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gmu)].map(
-    ([, start, count]) => {
+  return diff
+    .split(/^(?=@@ )/mu)
+    .filter((part) => part.startsWith("@@ "))
+    .filter((hunk) =>
+      hunk.split("\n").some((line) => /^[+-]/u.test(line) && !QUIET.test(line)),
+    )
+    .map((hunk) => {
+      const [, start, count] = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/u.exec(hunk);
       const first = Math.max(1, Number(start));
       return { first, last: first + Math.max(1, Number(count ?? 1)) - 1 };
-    },
-  );
+    });
 }
 
 /**
@@ -86,17 +94,22 @@ function evidence(mutants) {
   return { ran: tally("coveredBy"), killed: tally("killedBy") };
 }
 
-/** The declarations in a test file that a change touched. */
-const touched = (testFile, ranges) =>
-  declarations(testFile).filter(({ first, last }) =>
+/** The declarations a change touched. An edit above the first one, such as to a shared helper, touches them all. */
+function touched(testFile, ranges) {
+  const all = declarations(testFile);
+  const top = Math.min(...all.map(({ first }) => first));
+  if (ranges.some((range) => range.first < top)) return all;
+  return all.filter(({ first, last }) =>
     ranges.some((range) => range.first <= last && range.last >= first),
   );
+}
 
 /**
  * @param report a mutation-testing report as parsed JSON
  * @param changes Map of changed file path to its touched line ranges
+ * @param options changedOnly scores only the mutants in changed files
  */
-export function verify(report, changes) {
+export function verify(report, changes, { changedOnly = false } = {}) {
   const mutants = checkedMutants(report);
   const { ran, killed } = evidence(mutants);
   const useless = [];
@@ -115,8 +128,11 @@ export function verify(report, changes) {
       else verified += 1;
     }
   }
+  const counted = Object.entries(report.files ?? {})
+    .filter(([file]) => !changedOnly || changes.has(file))
+    .flatMap(([, { mutants: found }]) => found);
   const count = (status) =>
-    mutants.filter((mutant) => mutant.status === status).length;
+    counted.filter((mutant) => mutant.status === status).length;
   const counts = {
     killed: count("Killed"),
     survived: count("Survived"),
@@ -144,38 +160,44 @@ function git(...args) {
 
 /** Files added or changed since the base commit, relative to the current folder, with their touched lines. */
 export function changesSince(base) {
-  if (!/^[0-9a-f]{40}$/u.test(base) || /^0+$/u.test(base))
-    throw new Error(`base must be a full commit SHA, not "${base}".`);
-  const range = `${base}...HEAD`;
-  const files = git(
+  if (!base) throw new Error("base is empty; pass the commit to compare with.");
+  const commit = git(
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${base}^{commit}`,
+  ).trim();
+  const range = `${commit}...HEAD`;
+  const root = git("rev-parse", "--show-prefix").replace(/\n$/u, "");
+  const options = ["--find-renames", "--relative", range, "--"];
+  const fields = git(
     "diff",
-    "--name-only",
+    "--name-status",
     "-z",
-    "--relative",
     "--diff-filter=AMR",
-    range,
-    "--",
+    ...options,
     ".",
-  )
-    .split("\0")
-    .filter(Boolean);
-  return new Map(
-    files.map((file) => [
-      file,
-      touchedLines(
-        git(
-          "diff",
-          "--unified=0",
-          "--no-color",
-          "--no-ext-diff",
-          "--relative",
-          range,
-          "--",
-          `:(literal)${file}`,
-        ),
-      ),
-    ]),
-  );
+  ).split("\0");
+  const changes = new Map();
+  for (let at = 0; fields[at];) {
+    // A rename lists the old path first; git needs both to compare the file with its earlier version.
+    const paths = fields.slice(
+      at + 1,
+      at + (fields[at].startsWith("R") ? 3 : 2),
+    );
+    at += 1 + paths.length;
+    const diff = git(
+      "diff",
+      "--unified=0",
+      "--no-color",
+      "--no-ext-diff",
+      "--text",
+      ...options,
+      ...paths.map((path) => `:(top,literal)${root}${path}`),
+    );
+    changes.set(paths.at(-1), touchedLines(diff));
+  }
+  return changes;
 }
 
 const oneLine = (text) => String(text).replace(/[\r\n`]+/gu, " ");
@@ -227,6 +249,7 @@ export function main(env) {
     REPORT,
     BASE,
     MIN_SCORE,
+    SCORE,
     NO_REPORT,
     PROJECT_PATH,
     GITHUB_STEP_SUMMARY,
@@ -240,6 +263,8 @@ export function main(env) {
     throw new Error(
       `if-no-report must be fail or nothing-mutated, not "${NO_REPORT}".`,
     );
+  if (SCORE !== "all" && SCORE !== "changed")
+    throw new Error(`score must be all or changed, not "${SCORE}".`);
   const changes = changesSince(BASE);
   const missing = !existsSync(REPORT);
   if (missing && NO_REPORT === "fail")
@@ -253,7 +278,9 @@ export function main(env) {
         testFiles: {},
       }
     : JSON.parse(readFileSync(REPORT, "utf8"));
-  const result = verify(report, changes);
+  const result = verify(report, changes, {
+    changedOnly: SCORE === "changed",
+  });
   const summary = render(result, minScore);
   console.log(summary);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, summary);
