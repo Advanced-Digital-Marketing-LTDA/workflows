@@ -1,0 +1,34 @@
+name: Verify tests
+description: Fail when a new or changed test runs mutated code but detects no mutant, or when the strict mutation score is too low.
+inputs:
+  base:
+    description: Full SHA of the commit to compare with. Check out with fetch-depth 0.
+    required: true
+  min-score:
+    description: Lowest allowed strict mutation score, 0 to 100. Timeouts count as not killed.
+    required: true
+  report:
+    description: Path of the Stryker JSON report, relative to working-directory.
+    required: false
+    default: reports/mutation/mutation.json
+  working-directory:
+    description: Folder that Stryker ran in, relative to the repository root.
+    required: false
+    default: "."
+  if-no-report:
+    description: "'fail', or 'nothing-mutated' when an earlier step that must succeed skips Stryker because no source file changed."
+    required: false
+    default: fail
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASE: ${{ inputs.base }}
+        MIN_SCORE: ${{ inputs.min-score }}
+        REPORT: ${{ inputs.report }}
+        NO_REPORT: ${{ inputs.if-no-report }}
+        PROJECT_PATH: ${{ inputs.working-directory }}
+        SCRIPT: ${{ github.action_path }}/verify-tests.mjs
+      run: node "$SCRIPT"
