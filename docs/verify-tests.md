@@ -16,7 +16,8 @@ Node version and Stryker setup. It holds no secrets, installs nothing and calls 
 - fast-check properties are judged like any other test. A property whose generator never produces useful input detects
   nothing, so it fails.
 - All cases of one parameterized test share a line and are judged together.
-- Deleting an assertion counts as changing its test.
+- Deleting an assertion counts as changing its test. An edit between two tests counts for the test above it, because the
+  report gives only the line where each test starts.
 - Ignored mutants and mutants that do not compile are left out of the score. Their numbers are in the summary.
 
 ## Set up a repository
