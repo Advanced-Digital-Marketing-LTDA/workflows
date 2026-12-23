@@ -5,7 +5,8 @@ without anyone reading them. It runs the repository's own StrykerJS, narrowed to
 project files they import. It holds no secrets, installs nothing and calls no model.
 
 One detected fault proves a test, so it works in two rounds. The first plants faults in a sample of each imported file.
-Only tests still unproven get a second round, on the whole of the files they ran.
+Only tests still unproven get a second round, against everything their test file imports. With Vitest, that round runs only
+the unproven tests: for its duration, a hook that skips the others is appended to the test file in the checkout.
 
 ## What it checks
 
@@ -20,7 +21,7 @@ Only tests still unproven get a second round, on the whole of the files they ran
 - All cases of one parameterized test share a line and are judged together.
 - Deleting an assertion counts as changing its test. An edit between two tests counts for the test above it, because
   Stryker reports only the line where each test starts. An edit above the first test, such as to a shared helper, counts
-  for every test in the file. Edits to imports, comments and blank lines count for none.
+  for every test in the file. Edits to one-line imports, comments and blank lines count for none.
 - It gives no mutation score. Keep any existing Stryker step and threshold; this check does not replace them.
 
 ## Set up a repository

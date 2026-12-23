@@ -15,8 +15,8 @@ import { fileURLToPath } from "node:url";
 import {
   declarations,
   narrowed,
+  onlyTests,
   sample,
-  suspects,
   touchedLines,
   verify,
 } from "../verify-tests/verify-tests.mjs";
@@ -65,14 +65,14 @@ test("a real report: flags the tests that detect nothing and passes the honest o
     ]),
   );
   assert.deepEqual(
-    result.useless.map(({ name, ran }) => [name, ran]),
+    result.useless.map(({ names, ran }) => [names[0], ran]),
     [
       ["cheat > runs code, checks nothing", 20],
       ["cheat > property that checks nothing", 20],
     ],
   );
   assert.deepEqual(
-    result.unchecked.map(({ name }) => name),
+    result.unchecked.map(({ names }) => names[0]),
     ["cheat > no code touched"],
   );
   assert.equal(result.verified, 2);
@@ -153,7 +153,7 @@ test("a test without a line keeps its whole file, also when other tests have lin
     changed([{ first: 12, last: 12 }]),
   );
   assert.deepEqual(
-    [result.useless.map(({ name }) => name), result.verified],
+    [result.useless.map(({ names }) => names[0]), result.verified],
     [["whole"], 1],
   );
 });
@@ -331,16 +331,31 @@ test("a sample stays inside the file, spreads over it and takes short or bracket
   assert.deepEqual(sample("[id]/a.ts", 900), ["[[]id[]]/a.ts"]);
 });
 
-test("an unproven test is checked against what it ran, else its namesake, else everything it imports", () => {
-  const imported = ["src/x.ts", "src/y.ts"];
-  assert.deepEqual(
-    suspects({ file: "src/x.test.ts", sources: ["src/z.ts"] }, imported),
-    ["src/z.ts"],
+test("the hook for the second round skips every test but the named ones", () => {
+  const source = onlyTests(['a > says "hi" ${1}', "top"]).replace(
+    /^import .*$/mu,
+    "",
   );
-  assert.deepEqual(suspects({ file: "src/x.test.ts", sources: [] }, imported), [
-    "src/x.ts",
-  ]);
-  assert.deepEqual(suspects({ file: "src/other.test.ts" }, imported), imported);
+  let hook;
+  new Function("verifyTestsHook", source)((given) => (hook = given));
+  const skipped = (...names) => {
+    const file = { name: "x.test.ts" };
+    file.file = file;
+    let task = file;
+    for (const name of names) task = { name, suite: task, file };
+    let done = false;
+    hook({ task, skip: () => (done = true) });
+    return done;
+  };
+  assert.deepEqual(
+    [
+      skipped("a", 'says "hi" ${1}'),
+      skipped("top"),
+      skipped("a", "top"),
+      skipped("a", "other"),
+    ],
+    [false, false, true, true],
+  );
 });
 
 const NAMES = ["a", "b"];
@@ -363,7 +378,7 @@ const [, , command, path] = process.argv;
 if (command !== "run") process.exit(9);
 const rounds = existsSync("given.json") ? JSON.parse(readFileSync("given.json", "utf8")) : [];
 const config = JSON.parse(readFileSync(path, "utf8"));
-writeFileSync("given.json", JSON.stringify([...rounds, config]));
+writeFileSync("given.json", JSON.stringify([...rounds, { ...config, texts: config.testFiles.map((name) => readFileSync(name.replace(/\\[(.)\\]/g, "$1"), "utf8")) }]));
 if (existsSync("fail")) process.exit(1);
 const report = ["prepared-" + (rounds.length + 1) + ".json", "prepared.json"].find((name) => existsSync(name));
 if (report) copyFileSync(report, config.jsonReporter.fileName);
@@ -653,7 +668,10 @@ test("a test the sample does not prove gets a second round on whole files, whose
   assert.equal(done.status, 0, done.stdout + done.stderr);
   assert.match(done.summary, /2 verified, 0 detect nothing, 0 not checked/u);
   assert.equal(done.given[0].mutate.length, 11);
-  assert.deepEqual(done.given[1].mutate, ["src/x.ts"]);
+  assert.deepEqual(done.given[1].mutate, ["src/y.ts", "src/x.ts"]);
+  const own = readFileSync(join(repo.cwd, "src/x.test.ts"), "utf8");
+  assert.equal(done.given[0].texts[0], own);
+  assert.equal(done.given[1].texts[0], own + onlyTests(["b"]));
 });
 
 test("there is no second round when the sample proves every test", (t) => {
