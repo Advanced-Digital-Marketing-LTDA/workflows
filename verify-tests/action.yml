@@ -1,0 +1,29 @@
+name: Verify tests
+description: Fail when a new or changed unit test runs the code it imports but detects no fault planted in it.
+inputs:
+  base:
+    description: Commit SHA or remote branch to compare with, such as origin/main. Check out with fetch-depth 0.
+    required: true
+  tests:
+    description: Glob of the unit test files Stryker's runner can run, relative to working-directory. Leave browser tests out.
+    required: true
+  config:
+    description: The repository's Stryker config file, relative to working-directory.
+    required: false
+    default: stryker.config.mjs
+  working-directory:
+    description: Folder with the package.json that installs Stryker, relative to the repository root.
+    required: false
+    default: "."
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASE: ${{ inputs.base }}
+        TESTS: ${{ inputs.tests }}
+        CONFIG: ${{ inputs.config }}
+        PROJECT_PATH: ${{ inputs.working-directory }}
+        SCRIPT: ${{ github.action_path }}/verify-tests.mjs
+      run: node "$SCRIPT"
