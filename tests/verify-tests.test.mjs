@@ -476,6 +476,10 @@ const weakened = {
   before: { "src/x.test.ts": file(CHECKED, CHECKED) },
   after: { "src/x.test.ts": file(CHECKED, WEAK) },
 };
+const weakenedBoth = {
+  before: { "src/x.test.ts": file(CHECKED, CHECKED) },
+  after: { "src/x.test.ts": file(WEAK, WEAK) },
+};
 /** Test a, on line 2, kills the mutant; test b, on line 6, only runs it. */
 const onlyFirstKills = (name = "b") => {
   const made = report(
@@ -555,6 +559,7 @@ test("only the code that changed tests import is mutated, with other tests left 
     'import { c } from "$lib/c.js";',
     "import {\n  d\n} from '#lib/d.js';",
     'await import("./[id]/+server.js");',
+    'await import ("../late.js");',
     'import e from "./e/index.js";',
     'import "./x.test.ts";',
     'import data from "./data.json";',
@@ -567,6 +572,7 @@ test("only the code that changed tests import is mutated, with other tests left 
     after: {
       "src/r/y.test.ts": imports.join("\n"),
       "src/b.ts": "",
+      "src/late.js": "",
       "src/lib/c.js": "",
       "src/lib/d.ts": "",
       "src/r/[id]/+server.ts": "",
@@ -584,6 +590,7 @@ test("only the code that changed tests import is mutated, with other tests left 
     "src/lib/c.js",
     "src/lib/d.ts",
     "src/r/[[]id[]]/+server.ts",
+    "src/late.js",
     "src/r/e/index.ts",
   ]);
   assert.match(done.summary, /`src\/r\/x\.test\.ts`/u);
@@ -725,6 +732,36 @@ test("a test named by its path in Stryker's temporary folder is followed into th
   const done = run(repo);
   assert.equal(done.status, 1, done.stderr);
   assert.match(done.stdout, /::"src\/x\.test\.ts" runs 1 mutant/u);
+});
+
+test("a verified test that shares its name with an unproven one is not judged again", (t) => {
+  const done = run(repository(t, weakenedBoth), onlyFirstKills("a"));
+  assert.equal(done.status, 1, done.stderr);
+  assert.match(done.summary, /1 verified, 1 detect nothing, 0 not checked/u);
+  assert.match(done.stdout, /line=6,title=Test detects nothing::"a" runs 1/u);
+});
+
+test("tests without a line that share a name are judged together", (t) => {
+  const made = onlyFirstKills("a");
+  made.files["src/x.ts"].mutants.push(mutant("Survived", ["b", "c"]));
+  made.testFiles["src/x.test.ts"].tests = ["a", "b", "c"].map((id) => ({
+    id,
+    name: id === "c" ? "other" : "same",
+  }));
+  const done = run(repository(t, weakenedBoth), made);
+  assert.equal(done.status, 1, done.stderr);
+  assert.match(done.summary, /1 verified, 1 detect nothing, 0 not checked/u);
+  assert.match(done.stdout, /::"other" runs 1/u);
+});
+
+test("a verified test on line 1 is not judged again for a namesake without a line", (t) => {
+  const made = onlyFirstKills("a");
+  const [first, second] = made.testFiles["src/x.test.ts"].tests;
+  first.location.start.line = 1;
+  delete second.location;
+  const done = run(repository(t, weakenedBoth), made);
+  assert.equal(done.status, 1, done.stderr);
+  assert.match(done.summary, /1 verified, 1 detect nothing, 0 not checked/u);
 });
 
 test("the command fails when a test goes missing in the second round", (t) => {

@@ -46,16 +46,24 @@ export function touchedLines(diff) {
 /**
  * The report's tests, grouped by the line that declares them, because every case of a parameterized test shares one
  * line. A declaration ends where the next one starts, so an edit between two tests counts for the test above it.
- * A test without a line covers its whole file.
+ * A test without a line covers its whole file, and such tests that share a name are one declaration.
  */
 export function declarations(testFile) {
   const byLine = new Map();
-  const wholeFile = [];
+  const wholeFile = new Map();
   for (const { id, name: given, location } of testFile.tests) {
     // The TAP runner names a test by its path in Stryker's temporary folder, which differs in each run.
     const name = given.replace(/^.*\/sandbox-[^/]+\//u, "");
     if (!location) {
-      wholeFile.push({ first: 0, last: Infinity, ids: [id], names: [name] });
+      const same = wholeFile.get(name);
+      if (same) same.ids.push(id);
+      else
+        wholeFile.set(name, {
+          first: 0,
+          last: Infinity,
+          ids: [id],
+          names: [name],
+        });
       continue;
     }
     const first = location.start.line;
@@ -66,7 +74,7 @@ export function declarations(testFile) {
   }
   const sorted = [...byLine.values()].sort((a, b) => a.first - b.first);
   return [
-    ...wholeFile,
+    ...wholeFile.values(),
     ...sorted.map((declaration, index) => ({
       ...declaration,
       last: (sorted[index + 1]?.first ?? Infinity) - 1,
@@ -115,7 +123,7 @@ function touched(testFile, ranges) {
 /**
  * @param report a mutation-testing report as parsed JSON
  * @param changes Map of changed test file to its touched line ranges
- * @param open the names of the tests to judge, by file; without it, all changed tests
+ * @param open the names of the tests to judge, by file and first line; without it, all changed tests
  */
 export function verify(report, changes, open) {
   const { ran, killed } = evidence(report);
@@ -129,8 +137,8 @@ export function verify(report, changes, open) {
       continue;
     }
     for (const { first, ids, names } of touched(testFile, ranges)) {
-      if (open && !open.get(file).has(names[0])) continue;
-      const entry = { file, line: first || 1, names, ran: ran(ids) };
+      if (open && !open.get(file).get(first)?.has(names[0])) continue;
+      const entry = { file, first, line: first || 1, names, ran: ran(ids) };
       if (killed(ids) > 0) verified += 1;
       else if (entry.ran > 0) useless.push(entry);
       else unchecked.push(entry);
@@ -149,7 +157,7 @@ const isFile = (path) => existsSync(path) && statSync(path).isFile();
 export function importedFiles(test, source) {
   const found = new Set();
   for (const [, name] of source.matchAll(
-    /(?:\bfrom|\bimport|\bimport\()\s*["']((?:\.{1,2}|[$#]lib)\/[^"'?]+)["']/gu,
+    /(?:\bfrom|\bimport|\bimport\s*\()\s*["']((?:\.{1,2}|[$#]lib)\/[^"'?]+)["']/gu,
   )) {
     const path = name.startsWith(".")
       ? posix.join(posix.dirname(test), name)
@@ -268,7 +276,10 @@ function withOnly(open, action) {
     .filter(([, content]) => USES_VITEST.test(content));
   try {
     for (const [file] of originals)
-      appendFileSync(file, onlyTests([...open.get(file)]));
+      appendFileSync(
+        file,
+        onlyTests([...open.get(file).values()].flatMap((names) => [...names])),
+      );
     return action();
   } finally {
     for (const [file, content] of originals) writeFileSync(file, content);
@@ -296,10 +307,15 @@ function judge(changes, planned, config) {
     changes,
   );
   const open = new Map();
-  for (const { file, names } of [...first.useless, ...first.unchecked]) {
+  for (const { file, first: start, names } of [
+    ...first.useless,
+    ...first.unchecked,
+  ]) {
     // Without names, Stryker ran no test in the file, so there is none to run again.
     if (!names) continue;
-    open.set(file, new Set([...(open.get(file) ?? []), ...names]));
+    const byLine = open.get(file) ?? new Map();
+    byLine.set(start, new Set([...(byLine.get(start) ?? []), ...names]));
+    open.set(file, byLine);
   }
   if (open.size === 0) return first;
   const files = [...open.keys()];
