@@ -123,7 +123,7 @@ function touched(testFile, ranges) {
 /**
  * @param report a mutation-testing report as parsed JSON
  * @param changes Map of changed test file to its touched line ranges
- * @param open the names of the tests to judge, by file and line; without it, all changed tests
+ * @param open the names of the tests to judge, by file and first line; without it, all changed tests
  */
 export function verify(report, changes, open) {
   const { ran, killed } = evidence(report);
@@ -137,9 +137,8 @@ export function verify(report, changes, open) {
       continue;
     }
     for (const { first, ids, names } of touched(testFile, ranges)) {
-      const line = first || 1;
-      if (open && !open.get(file).get(line)?.has(names[0])) continue;
-      const entry = { file, line, names, ran: ran(ids) };
+      if (open && !open.get(file).get(first)?.has(names[0])) continue;
+      const entry = { file, first, line: first || 1, names, ran: ran(ids) };
       if (killed(ids) > 0) verified += 1;
       else if (entry.ran > 0) useless.push(entry);
       else unchecked.push(entry);
@@ -308,11 +307,14 @@ function judge(changes, planned, config) {
     changes,
   );
   const open = new Map();
-  for (const { file, line, names } of [...first.useless, ...first.unchecked]) {
+  for (const { file, first: start, names } of [
+    ...first.useless,
+    ...first.unchecked,
+  ]) {
     // Without names, Stryker ran no test in the file, so there is none to run again.
     if (!names) continue;
     const byLine = open.get(file) ?? new Map();
-    byLine.set(line, new Set([...(byLine.get(line) ?? []), ...names]));
+    byLine.set(start, new Set([...(byLine.get(start) ?? []), ...names]));
     open.set(file, byLine);
   }
   if (open.size === 0) return first;

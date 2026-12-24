@@ -754,6 +754,16 @@ test("tests without a line that share a name are judged together", (t) => {
   assert.match(done.stdout, /::"other" runs 1/u);
 });
 
+test("a verified test on line 1 is not judged again for a namesake without a line", (t) => {
+  const made = onlyFirstKills("a");
+  const [first, second] = made.testFiles["src/x.test.ts"].tests;
+  first.location.start.line = 1;
+  delete second.location;
+  const done = run(repository(t, weakenedBoth), made);
+  assert.equal(done.status, 1, done.stderr);
+  assert.match(done.summary, /1 verified, 1 detect nothing, 0 not checked/u);
+});
+
 test("the command fails when a test goes missing in the second round", (t) => {
   const repo = repository(t, weakened);
   repo.save({

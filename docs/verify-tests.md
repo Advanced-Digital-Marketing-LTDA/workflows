@@ -6,8 +6,8 @@ project files they import. It holds no secrets, installs nothing and calls no mo
 
 One detected fault proves a test, so it works in two rounds. The first plants faults in a sample of each imported file.
 Only tests still unproven get a second round, against everything their test file imports. In a file that imports from
-`vitest`, that round runs only the unproven tests: for its duration, a hook that skips the others is appended to the test
-file in the checkout. In other files, every test runs again.
+`vitest`, that round runs only the unproven tests and any that share their names: for its duration, a hook that skips the
+others is appended to the test file in the checkout. In other files, every test runs again.
 
 ## What it checks
 
