@@ -29,6 +29,17 @@ test("is a reusable workflow that needs both secrets and defaults to no test run
   assert.doesNotMatch(workflow, /pull_request_target|secrets: inherit/u);
 });
 
+test("the adversarial review caller passes only the Claude token to one pinned commit", () => {
+  const caller = readFileSync(new URL("../.github/workflows/adversarial-review.yml", import.meta.url), "utf8");
+  const uses = [...caller.matchAll(/uses: (\S+)/gu)].map((m) => m[1]);
+  assert.equal(uses.length, 1);
+  const sha = uses[0].match(/@([a-f0-9]{40})$/u)?.[1];
+  assert.ok(sha, `${uses[0]} is not pinned to a SHA`);
+  assert.equal(caller.match(/tools-ref: (\S+)/u)?.[1], sha);
+  assert.doesNotMatch(caller, /pull_request_target|secrets: inherit|: write/u);
+  assert.deepEqual([...caller.matchAll(/secrets\.(\w+)/gu)].map((m) => m[1]), ["CLAUDE_CODE_OAUTH_TOKEN"]);
+});
+
 test("pins every action to a full commit SHA", () => {
   const workflow = readWorkflow();
   const uses = [...workflow.matchAll(/uses: (\S+)/gu)].map((m) => m[1]);

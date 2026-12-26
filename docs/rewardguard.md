@@ -90,7 +90,8 @@ model = "jev-1.13.0"         # pin a version; jev-latest is rejected
 
 [explainer]
 model = "claude-haiku-5-5"
-effort = "low"
+effort = "xhigh"
+timeout_seconds = 600        # xhigh explanations can outlast the 300-second default
 ```
 
 **`.github/workflows/rewardguard.yml`**, which calls the shared workflow:
