@@ -5,8 +5,9 @@ without anyone reading them. It runs the repository's own StrykerJS, narrowed to
 project files they import. It holds no secrets, installs nothing and calls no model.
 
 One detected fault proves a test, so it works in two rounds. The first plants faults in a sample of each imported file.
-Only tests still unproven get a second round, against everything their test file imports. With Vitest, that round runs only
-the unproven tests: for its duration, a hook that skips the others is appended to the test file in the checkout.
+Only tests still unproven get a second round, against everything their test file imports. In a file that imports from
+`vitest`, that round runs only the unproven tests and any that share their names: for its duration, a hook that skips the
+others is appended to the test file in the checkout. In other files, every test runs again.
 
 ## What it checks
 
@@ -28,8 +29,8 @@ the unproven tests: for its duration, a hook that skips the others is appended t
 
 The repository needs StrykerJS with a test runner plugin that reports each test, such as Vitest's. Vitest 5 needs
 `@stryker-mutator/vitest-runner` 10.1.1 or later: older versions silently run no test inside a `describe` block, and the
-action then stops with an error instead of judging. In a pull request job that has already installed the
-packages and started any services the unit tests need, check out with `fetch-depth: 0` and add:
+action stops with an error at the first killed or surviving mutant that only such tests cover. In a pull request job that
+has already installed the packages and started any services the unit tests need, check out with `fetch-depth: 0` and add:
 
 ```yaml
 - name: Verify new and changed tests
