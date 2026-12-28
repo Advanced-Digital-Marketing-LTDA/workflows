@@ -4,6 +4,8 @@ gradle.projectsEvaluated {
     allprojects { project ->
         project.plugins.withId("info.solidsoft.pitest") {
             def pitest = project.extensions.getByName("pitest")
+            // Unless told otherwise, Pitest looks for tests only among the classes it mutates.
+            if (!pitest.targetTests.getOrElse([] as Set)) pitest.targetTests.set(pitest.targetClasses.get().toList())
             pitest.targetClasses.set(System.getenv("PITEST_CLASSES").split(",").toList())
             pitest.mutationThreshold.set(0)
             pitest.failWhenNoMutations.set(false)

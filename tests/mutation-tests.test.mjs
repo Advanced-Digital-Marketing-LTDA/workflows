@@ -16,7 +16,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { score } from "../mutation-tests/mutation-tests.mjs";
 import { classesIn, mutantsIn } from "../mutation-tests/with-pitest.mjs";
-import { isMutated, patternsFor } from "../mutation-tests/with-stryker.mjs";
+import {
+  fewFiles,
+  isMutated,
+  patternsFor,
+} from "../mutation-tests/with-stryker.mjs";
 import { changedLines } from "../shared/changes.mjs";
 import {
   choose,
@@ -170,6 +174,30 @@ const results = (counts) =>
   Object.entries(counts).flatMap(([status, count]) =>
     Array.from({ length: count }, () => ({ status })),
   );
+
+test("random files are added until their tests would be more than ten", () => {
+  const random = numbers();
+  for (let run = 0; run < 200; run += 1) {
+    const testsOf = new Map(
+      Array.from({ length: 30 }, (_, id) => [
+        `f${id}`,
+        Array.from(
+          { length: Math.floor(random() * 5) },
+          () => `t${Math.floor(random() * 40)}`,
+        ),
+      ]),
+    );
+    const { files, tests } = fewFiles(testsOf, random);
+    assert.ok(tests.length > 0 && tests.length <= 10);
+    assert.deepEqual(
+      tests,
+      [...new Set(files.flatMap((file) => testsOf.get(file)))].sort(),
+    );
+  }
+  const many = Array.from({ length: 12 }, (_, id) => `t${id}`);
+  assert.equal(fewFiles(new Map([["a", many]])).tests.length, 12);
+  assert.deepEqual(fewFiles(new Map([["a", []]])).tests, []);
+});
 
 test("the score counts timeouts as detected, and leaves out what could not run", () => {
   const all = {
@@ -484,6 +512,16 @@ test("Kotlin: a file's classes are found, with its package and the class of its 
   assert.deepEqual(
     classesIn("core/File.kt", source).filter((name) => !name.endsWith("$*")),
     ["a.b.FileKt", "a.b.One", "a.b.Two", "a.b.Three", "a.b.Four"],
+  );
+});
+
+test("Kotlin: the class of a file's functions follows Kotlin's naming", () => {
+  const names = (file, source) => classesIn(file, source)[0];
+  assert.equal(names("core/app.kt", ""), "AppKt");
+  assert.equal(names("core/my-app.kt", "package a\n"), "a.My_appKt");
+  assert.equal(
+    names("core/app.kt", '@file:JvmName("Demo")\n\npackage a\n'),
+    "a.Demo",
   );
 });
 

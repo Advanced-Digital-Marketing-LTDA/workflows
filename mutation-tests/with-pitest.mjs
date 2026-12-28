@@ -28,11 +28,11 @@ export function classesIn(file, source) {
   const declared = source.matchAll(
     /^(?:[\w@][\w@()"., ]* )?(?:class|interface|object)\s+(\w+)/gmu,
   );
-  // Functions outside a class go to one named after the file.
-  const names = [
-    `${basename(file, ".kt")}Kt`,
-    ...[...declared].map(([, name]) => name),
-  ];
+  // Functions outside a class go to one that the file names, or that is named after the file.
+  const own = /^@file:JvmName\("(\w+)"\)/mu.exec(source)?.[1];
+  const stem = basename(file, ".kt").replace(/\W/gu, "_");
+  const facade = own ?? `${stem.charAt(0).toUpperCase()}${stem.slice(1)}Kt`;
+  const names = [facade, ...[...declared].map(([, name]) => name)];
   return names.flatMap((name) => [`${start}${name}`, `${start}${name}$*`]);
 }
 

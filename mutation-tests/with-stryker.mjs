@@ -2,6 +2,7 @@
 import { matchesGlob } from "node:path";
 import { changedLines, changesSince } from "../shared/changes.mjs";
 import { closestTests } from "../shared/imports.mjs";
+import { shuffle } from "../shared/sampler.mjs";
 import { literal, readConfig, runStryker } from "../shared/stryker.mjs";
 import { code } from "./text.mjs";
 
@@ -38,19 +39,43 @@ function test(config, wish) {
   return { results, chosen, total };
 }
 
-/** The tests to run when the whole suite takes too long. */
-function testsFor(lines, { BASE, TESTS }) {
+/** More test files than this take too long before the first mutant. */
+const MOST_TESTS = 10;
+
+/**
+ * Random files whose tests together are few enough to run first without a mutant.
+ * @param testsOf the tests to run for each file
+ */
+export function fewFiles(testsOf, random) {
+  const files = [];
+  let tests = new Set();
+  for (const [file, own] of shuffle([...testsOf], random)) {
+    const all = new Set([...tests, ...own]);
+    if (tests.size > 0 && all.size > MOST_TESTS) break;
+    files.push(file);
+    tests = all;
+  }
+  return { files, tests: [...tests].sort() };
+}
+
+/** The changed lines to mutate and the tests to run when the whole suite takes too long. */
+function narrowed(lines, { BASE, TESTS }) {
   const changedTests = changesSince(
     BASE,
     (path) => matchesGlob(path, TESTS),
     changedLines,
   );
-  const files = Object.keys(lines);
-  const tests = closestTests(files, TESTS, changedTests);
+  const all = Object.keys(lines);
+  const { files, tests } = fewFiles(closestTests(all, TESTS, changedTests));
   if (tests.length === 0)
-    throw new Error(`No test matching ${TESTS} reaches ${files.join(", ")}.`);
-  console.log(`Running ${tests.length} test file(s):\n${tests.join("\n")}`);
-  return tests.map(literal);
+    throw new Error(`No test matching ${TESTS} reaches ${all.join(", ")}.`);
+  console.log(
+    `Mutating ${files.length} of ${all.length} changed file(s), chosen at random:\n${files.join("\n")}\n\nRunning ${tests.length} test file(s):\n${tests.join("\n")}`,
+  );
+  return {
+    lines: Object.fromEntries(files.map((file) => [file, lines[file]])),
+    testFiles: tests.map(literal),
+  };
 }
 
 /** @returns the goal, and what runs the tests in each mode. */
@@ -69,20 +94,19 @@ export async function withStryker(env) {
     goal: config.thresholds?.break ?? null,
     changed(milliseconds) {
       const deadline = Date.now() + milliseconds;
-      const lines = Object.fromEntries(
+      const all = Object.fromEntries(
         changesSince(
           env.BASE,
           (path) => isMutated(path, config.mutate),
           changedLines,
         ),
       );
-      if (Object.keys(lines).length === 0) return undefined;
+      if (Object.keys(all).length === 0) return undefined;
+      const { lines, ...settings } = env.TESTS
+        ? narrowed(all, env)
+        : { lines: all };
       return test(
-        {
-          ...config,
-          mutate: patternsFor(lines),
-          ...(env.TESTS && { testFiles: testsFor(lines, env) }),
-        },
+        { ...config, ...settings, mutate: patternsFor(lines) },
         { lines, deadline },
       );
     },

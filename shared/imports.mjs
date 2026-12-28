@@ -54,18 +54,18 @@ function* steps(file, importers) {
 }
 
 /**
- * The tests closest to each file: the ones that import it or, when none does, the ones that import it through the fewest
- * other files. Changed tests that reach a file in any number of steps are included.
+ * For each file, the tests closest to it: the ones that import it or, when none does, the ones that import it through the
+ * fewest other files. Changed tests that reach a file in any number of steps are included.
  * @param tests glob of the test files
  */
 export function closestTests(files, tests, changedTests) {
   const importers = importersOf();
-  const testsFor = (file) => {
+  const testsOf = (file) => {
     const reached = [...steps(file, importers)]
       .map((step) => step.filter((path) => matchesGlob(path, tests)))
       .filter((step) => step.length > 0);
     const changed = reached.flat().filter((test) => changedTests.has(test));
-    return [...(reached[0] ?? []), ...changed];
+    return [...new Set([...(reached[0] ?? []), ...changed])];
   };
-  return [...new Set(files.flatMap(testsFor))].sort();
+  return new Map(files.map((file) => [file, testsOf(file)]));
 }

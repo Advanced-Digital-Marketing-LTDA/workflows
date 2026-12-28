@@ -26,10 +26,10 @@ In a pull request job that has already installed the packages and started any se
     base: origin/${{ github.base_ref }}
 ```
 
-When the whole suite takes minutes, set `tests` to the glob of the unit test files. Then only the tests that import a
-changed file run or, when none does, those that import it through the fewest other files. Changed tests that reach the
-file always run. A fault that only a more distant test detects counts as not detected. When no test
-reaches any of the changed files, the step fails.
+When the whole suite takes minutes, set `tests` to the glob of the unit test files. Then the sample comes from random changed
+files that need at most 10 test files together. Only the tests that import such a file run or, when none does, those that
+import it through the fewest other files. Changed tests that reach the file always run. A fault that only a more distant
+test detects counts as not detected. When no test reaches any of the changed files, the step fails.
 
 ## Every night
 
