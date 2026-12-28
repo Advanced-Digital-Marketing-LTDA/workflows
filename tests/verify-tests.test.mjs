@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -397,6 +398,11 @@ writeFileSync("given.json", JSON.stringify([...rounds, { ...config, texts: confi
 if (existsSync("fail")) process.exit(1);
 const report = ["prepared-" + (rounds.length + 1) + ".json", "prepared.json"].find((name) => existsSync(name));
 if (report) copyFileSync(report, config.jsonReporter.fileName);
+const events = "events-" + (rounds.length + 1) + ".jsonl";
+if (existsSync(events)) {
+  copyFileSync(events, process.env.LIVE_EVENTS);
+  setTimeout(() => {}, 60_000);
+}
 `;
 
 /** A real repository: `before` is the base commit, `after` the change, and `later` is committed on the base branch afterwards. */
@@ -459,6 +465,7 @@ function run({ root, cwd, project, base, save }, prepared, env = {}) {
       BASE: base,
       TESTS: "src/**/*.test.ts",
       CONFIG: "stryker.config.mjs",
+      MINUTES: "5",
       PROJECT_PATH: project,
       GITHUB_STEP_SUMMARY: summary,
       ...env,
@@ -649,6 +656,8 @@ test("the command refuses bad settings", (t) => {
   for (const env of [
     { TESTS: "" },
     { CONFIG: "missing.mjs" },
+    { MINUTES: "0" },
+    { MINUTES: "soon" },
     { BASE: "" },
     { BASE: "missing" },
     { BASE: "--help" },
@@ -771,4 +780,60 @@ test("the command fails when a test goes missing in the second round", (t) => {
     "prepared-2.json": JSON.stringify(onlyFirstKills("renamed")),
   });
   assert.match(run(repo).stderr, /judged 0 test\(s\) instead of 1/u);
+});
+
+/** What a stopped run has written: the tests, a mutant that test a kills and test b only runs, and half a line. */
+const events = ({ cwd }, ...results) =>
+  [
+    {
+      type: "tests",
+      tests: ["a", "b"].map((id, index) => ({
+        id,
+        name: id,
+        fileName: join(realpathSync(cwd), "src/x.test.ts"),
+        startPosition: { line: 1 + 4 * index, column: 0 },
+      })),
+    },
+    ...results.map((result) => ({ type: "result", ...result })),
+  ]
+    .map((event) => `${JSON.stringify(event)}\n`)
+    .join("") + '{"type":"res';
+const SHORT = { MINUTES: "0.02" };
+
+test("a round stopped at the limit still proves tests, and the next judges the rest", (t) => {
+  const repo = repository(t, weakenedBoth);
+  const kill = mutant("Killed", ["a", "b"], ["a"]);
+  repo.save({
+    "events-1.jsonl": events(repo, kill),
+    "prepared-2.json": JSON.stringify(onlyFirstKills()),
+  });
+  const result = run(repo, undefined, SHORT);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(
+    result.summary,
+    /1 verified, 1 detect nothing, 0 not checked\n/u,
+  );
+});
+
+test("tests still unproven at the limit are listed with a warning and do not fail", (t) => {
+  const repo = repository(t, weakenedBoth);
+  const run1 = events(repo, mutant("Killed", ["a", "b"], ["a"]));
+  const run2 = events(repo, mutant("Survived", ["b"]));
+  repo.save({ "events-1.jsonl": run1, "events-2.jsonl": run2 });
+  const result = run(repo, undefined, SHORT);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    result.summary,
+    /1 verified, 0 detect nothing, .* 1 out of time/u,
+  );
+  assert.match(result.stdout, /^::warning title=Verify tests::/mu);
+});
+
+test("a round stopped before Stryker knew the tests verifies nothing and warns", (t) => {
+  const repo = repository(t, weakenedBoth);
+  repo.save({ "events-1.jsonl": "" });
+  const result = run(repo, undefined, SHORT);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.summary, /0 verified, .* 1 out of time/u);
+  assert.match(result.stdout, /^::warning title=Verify tests::/mu);
 });

@@ -1,0 +1,65 @@
+# Mutation tests
+
+This action runs the repository's own StrykerJS for a limited time and scores what it got through. It installs nothing and
+calls no model. It has two modes.
+
+| Mode | Runs on | Mutates | Below the goal |
+|---|---|---|---|
+| `changed` | Pull requests | Only mutants that lie fully on lines the pull request adds or changes | Fails |
+| `nightly` | A schedule on `main` | The next part of all the code | Opens or updates one issue |
+
+The goal is `thresholds.break` in the Stryker config. Without one, the score is only reported.
+
+## Pull requests
+
+Mutants run in random order until all are tested or the time is up. Stryker reports code that no test covers at once and
+the rest one by one, so for a stopped run the share detected so far stands for all covered mutants. If the time is up
+before any mutant was tested, the step passes with a warning. If no mutated file changed, Stryker does not start.
+
+In a pull request job that has already installed the packages and started any services the unit tests need, check out with
+`fetch-depth: 0` and add:
+
+```yaml
+- uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@<published-commit-sha>
+  with:
+    base: origin/${{ github.base_ref }}
+```
+
+## Every night
+
+Each night tests mutants that no earlier night in the same round has tested, so a round covers all the code without
+repeats. The results so far are kept in the Actions cache.
+
+- Changing a file puts its mutants back in the round. A change elsewhere, such as to a test, counts from the next round.
+- Once a round is complete, nights are skipped until the code changes, and then a new round starts.
+- GitHub removes a cache after 7 days without use. A round then starts over.
+- The issue is titled "Mutation tests: weak spots in existing code" and lists up to 50 undetected mutants.
+
+```yaml
+on:
+  schedule:
+    - cron: "0 6 * * *"
+permissions:
+  contents: read
+  issues: write
+```
+
+```yaml
+- uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@<published-commit-sha>
+  with:
+    mode: nightly
+    minutes: "60"
+```
+
+## Inputs
+
+| Input | Default | Meaning |
+|---|---|---|
+| `mode` | `changed` | `changed` or `nightly` |
+| `base` | none | For `changed`: commit SHA or remote branch to compare with |
+| `config` | `stryker.config.mjs` | The repository's Stryker config, `.mjs`, `.js` or `.json`. It needs a `mutate` list |
+| `working-directory` | `.` | Folder with the `package.json` that installs Stryker |
+| `minutes` | `5` | Longest time to test |
+
+The run keeps the repository's Stryker settings. It overrides the reporters, the thresholds and `incremental`, and for
+pull requests the files to mutate. Pin the full SHA of a commit on `main`.

@@ -15,6 +15,10 @@ inputs:
     description: Folder with the package.json that installs Stryker, relative to the repository root.
     required: false
     default: "."
+  minutes:
+    description: Longest time to test, in minutes. Tests still unproven by then are listed with a warning and do not fail.
+    required: false
+    default: "5"
 runs:
   using: composite
   steps:
@@ -24,6 +28,7 @@ runs:
         BASE: ${{ inputs.base }}
         TESTS: ${{ inputs.tests }}
         CONFIG: ${{ inputs.config }}
+        MINUTES: ${{ inputs.minutes }}
         PROJECT_PATH: ${{ inputs.working-directory }}
         SCRIPT: ${{ github.action_path }}/verify-tests.mjs
       run: node "$SCRIPT"

@@ -1,0 +1,455 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  changedLines,
+  isMutated,
+  patternsFor,
+  score,
+} from "../mutation-tests/mutation-tests.mjs";
+import {
+  choose,
+  onLines,
+  readEvents,
+  shuffle,
+} from "../shared/live-results.mjs";
+
+const script = fileURLToPath(
+  new URL("../mutation-tests/mutation-tests.mjs", import.meta.url),
+);
+
+/** A repeatable stream of numbers from 0 up to 1. */
+function numbers(seed = 7) {
+  let state = seed;
+  return () => (state = (state * 48271) % 2147483647) / 2147483647;
+}
+
+test("only added and changed lines count as new code", () => {
+  const diff = [
+    "@@ -1 +1 @@ function a()",
+    "-old",
+    "+new",
+    "@@ -5,2 +5,0 @@",
+    "@@ -9,0 +8,3 @@",
+  ].join("\n");
+  assert.deepEqual(changedLines(diff), [
+    { first: 1, last: 1 },
+    { first: 8, last: 10 },
+  ]);
+});
+
+test("a later mutate pattern overrules an earlier one", () => {
+  const patterns = ["src/**/*.ts", "!src/**/*.test.ts", "src/keep.test.ts"];
+  const included = ["src/a.ts", "src/a.test.ts", "src/keep.test.ts", "x.ts"];
+  assert.deepEqual(
+    included.map((file) => isMutated(file, patterns)),
+    [true, false, true, false],
+  );
+});
+
+test("line ranges go to Stryker, and a bracketed file goes whole", () => {
+  assert.deepEqual(
+    patternsFor({
+      "src/a.ts": [
+        { first: 2, last: 2 },
+        { first: 5, last: 9 },
+      ],
+      "src/[id]/b.ts": [{ first: 1, last: 1 }],
+    }),
+    ["src/a.ts:2-2", "src/a.ts:5-9", "src/[[]id[]]/b.ts"],
+  );
+});
+
+test("a mutant counts only when all of it is on changed lines", () => {
+  const at = (start, end) => ({ start: { line: start }, end: { line: end } });
+  const ranges = [{ first: 3, last: 5 }];
+  assert.deepEqual(
+    [at(2, 4), at(1, 2), at(4, 5), at(5, 5)].map((place) =>
+      onLines(place, ranges),
+    ),
+    [true, false, false, false],
+  );
+});
+
+test("a shuffled list keeps every item", () => {
+  const random = numbers();
+  for (let size = 0; size < 60; size += 1) {
+    const list = Array.from({ length: size }, (_, index) => index);
+    const mixed = shuffle([...list], random);
+    assert.deepEqual(
+      mixed.sort((a, b) => a - b),
+      list,
+    );
+  }
+});
+
+const plans = (count) =>
+  Array.from({ length: count }, (_, id) => ({
+    plan: id % 5 === 4 ? "EarlyResult" : "Run",
+    mutant: {
+      id,
+      fileName: "a.ts",
+      location: { start: { line: id }, end: { line: id } },
+    },
+    runOptions: { testFilter: id % 3 === 0 ? [] : ["t"] },
+  }));
+const byId = ({ id }) => `k${id}`;
+
+test("night after night, every mutant is tested once and none twice", () => {
+  const random = numbers();
+  const done = new Set();
+  const all = plans(100).filter(({ plan }) => plan === "Run").length;
+  for (let night = 0; done.size < all; night += 1) {
+    const left = plans(100);
+    const { covered, uncovered, keys } = choose(left, { done }, byId, random);
+    assert.equal(covered + uncovered, all);
+    assert.equal(keys.length, all);
+    assert.equal(left.length, all - done.size);
+    for (const { mutant } of left.slice(0, 1 + Math.floor(random() * 30))) {
+      assert.ok(!done.has(byId(mutant)));
+      done.add(byId(mutant));
+    }
+    assert.ok(night < all);
+  }
+});
+
+test("with changed lines, only the mutants on them run", () => {
+  const list = plans(20);
+  const lines = { "a.ts": [{ first: 1, last: 4 }] };
+  const chosen = choose(list, { lines, done: new Set() }, byId);
+  assert.deepEqual(list.map(({ mutant }) => mutant.id).sort(), [0, 1, 2, 3]);
+  assert.deepEqual([chosen.covered, chosen.uncovered], [2, 2]);
+});
+
+const results = (counts) =>
+  Object.entries(counts).flatMap(([status, count]) =>
+    Array.from({ length: count }, () => ({ status })),
+  );
+
+test("a finished run scores as Stryker does", () => {
+  const plan = { covered: 10, uncovered: 2 };
+  const all = {
+    Killed: 6,
+    Timeout: 1,
+    Survived: 1,
+    RuntimeError: 2,
+    NoCoverage: 2,
+  };
+  assert.equal(score(plan, results(all), true), 70);
+  assert.equal(
+    score({ covered: 0, uncovered: 3 }, results({ NoCoverage: 3 }), true),
+    0,
+  );
+});
+
+test("a stopped run weighs untested code against the covered mutants, not against the few tested", () => {
+  const plan = { covered: 90, uncovered: 10 };
+  const some = results({ Killed: 5, NoCoverage: 10 });
+  assert.equal(score(plan, some, false), 90);
+  assert.equal(score(plan, results({ NoCoverage: 10 }), false), undefined);
+  assert.equal(score({ covered: 0, uncovered: 0 }, [], true), undefined);
+});
+
+test("a score stays between 0 and 100", () => {
+  const random = numbers();
+  const some = () => Math.floor(random() * 9);
+  for (let run = 0; run < 500; run += 1) {
+    const tested = { Killed: some(), Timeout: some(), Survived: some() };
+    const covered = tested.Killed + tested.Timeout + tested.Survived + some();
+    const result = score(
+      { covered, uncovered: some() },
+      results(tested),
+      run % 2 === 0,
+    );
+    assert.ok(result === undefined || (result >= 0 && result <= 100));
+  }
+});
+
+test("half a line left by a stopped run is ignored", () => {
+  assert.deepEqual(readEvents('{"type":"plan"}\n{"typ'), [{ type: "plan" }]);
+  assert.deepEqual(readEvents(""), []);
+});
+
+/** Stands in for Stryker: records its config and options, and reports the events the test prepared. */
+const STRYKER = `
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+const config = JSON.parse(readFileSync(process.argv[3], "utf8"));
+const options = JSON.parse(readFileSync(process.env.LIVE_OPTIONS, "utf8"));
+writeFileSync("given.json", JSON.stringify({ config, options }));
+if (existsSync("fail")) process.exit(1);
+if (existsSync("events.jsonl")) copyFileSync("events.jsonl", process.env.LIVE_EVENTS);
+if (existsSync("hang")) setTimeout(() => {}, 60_000);
+`;
+const CONFIG =
+  'export default { mutate: ["src/**/*.ts"], incremental: true, thresholds: { break: 80 } };';
+
+function repository(t, after = { "src/x.ts": "one\nTWO\nthree\n" }) {
+  const cwd = mkdtempSync(join(tmpdir(), "mutation-tests-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => {
+    const done = spawnSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      { cwd, encoding: "utf8" },
+    );
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout.trim();
+  };
+  const save = (files) => {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), text);
+    }
+  };
+  const commit = (files) => {
+    save(files);
+    git("add", "src", "stryker.config.mjs");
+    git("commit", "-qm", "x");
+  };
+  git("init", "-q", "-b", "main");
+  commit({ "src/x.ts": "one\ntwo\nthree\n", "stryker.config.mjs": CONFIG });
+  git("checkout", "-qb", "change");
+  commit(after);
+  save({
+    "node_modules/@stryker-mutator/core/package.json": '{"type":"module"}',
+    "node_modules/@stryker-mutator/core/bin/stryker.js": STRYKER,
+  });
+  return { cwd, save, commit };
+}
+
+/** The events of a run with these results. */
+function saw(counts, plan) {
+  const list = results(counts).map(({ status }, index) => ({
+    type: "result",
+    key: `k${index}`,
+    status,
+    file: "src/x.ts",
+    line: 2,
+    mutatorName: "StringLiteral",
+    replacement: '""',
+  }));
+  const keys = list.map(({ key }) => key);
+  const uncovered = counts.NoCoverage ?? 0;
+  const start = {
+    type: "plan",
+    covered: list.length - uncovered,
+    uncovered,
+    keys,
+    ...plan,
+  };
+  return [start, ...list].map((event) => `${JSON.stringify(event)}\n`).join("");
+}
+
+async function run({ cwd }, env = {}) {
+  const summary = join(cwd, "summary.md");
+  rmSync(summary, { force: true });
+  rmSync(join(cwd, "given.json"), { force: true });
+  const child = spawn(process.execPath, [script], {
+    cwd,
+    env: {
+      PATH: process.env.PATH,
+      MODE: "changed",
+      BASE: "main",
+      CONFIG: "stryker.config.mjs",
+      MINUTES: "5",
+      STATE: join(cwd, "state/state.json"),
+      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_OUTPUT: join(cwd, "output"),
+      ...env,
+    },
+  });
+  let output = "";
+  child.stdout.on("data", (data) => (output += data));
+  child.stderr.on("data", (data) => (output += data));
+  const status = await new Promise((resolve) => child.on("close", resolve));
+  const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
+  return {
+    status,
+    output,
+    summary: read(summary),
+    given: JSON.parse(read(join(cwd, "given.json")) || "null"),
+  };
+}
+
+test("a pull request below the goal fails and lists what was missed", async (t) => {
+  const repo = repository(t);
+  repo.save({ "events.jsonl": saw({ Killed: 3, Survived: 1 }) });
+  const result = await run(repo);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.summary, /Score: 75%\*\*, and the goal is 80%/u);
+  assert.match(result.summary, /`src\/x\.ts:2` StringLiteral/u);
+  assert.deepEqual(result.given.config.mutate, ["src/x.ts:2-2"]);
+  assert.equal(result.given.config.incremental, false);
+  assert.deepEqual(result.given.options.lines, {
+    "src/x.ts": [{ first: 2, last: 2 }],
+  });
+});
+
+test("a pull request at the goal passes", async (t) => {
+  const repo = repository(t);
+  repo.save({ "events.jsonl": saw({ Killed: 4, Survived: 1 }) });
+  assert.equal((await run(repo)).status, 0);
+});
+
+test("without a goal, the score is only reported", async (t) => {
+  const repo = repository(t);
+  repo.save({
+    "events.jsonl": saw({ Survived: 1 }),
+    "stryker.config.mjs": 'export default { mutate: ["src/**/*.ts"] };',
+  });
+  const result = await run(repo);
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.summary, /Score: 0%/u);
+});
+
+test("a run stopped at the limit is scored on what it got through", async (t) => {
+  const repo = repository(t);
+  repo.save({
+    "events.jsonl": saw({ Killed: 1, Survived: 3 }, { covered: 50 }),
+    hang: "",
+  });
+  const result = await run(repo, { MINUTES: "0.02" });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.summary, /Tested 4 of 50 mutants/u);
+});
+
+test("a run stopped before any test warns that nothing was tested", async (t) => {
+  const repo = repository(t);
+  repo.save({ hang: "" });
+  const result = await run(repo, { MINUTES: "0.02" });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /^::warning title=Mutation tests::/mu);
+});
+
+test("Stryker does not start when no mutated file changed", async (t) => {
+  const repo = repository(t, { "src/notes.md": "new" });
+  const result = await run(repo);
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.given, null);
+});
+
+test("the command fails when Stryker fails or gives no plan", async (t) => {
+  const repo = repository(t);
+  assert.match((await run(repo)).output, /ended without a plan/u);
+  repo.save({ fail: "" });
+  const failed = await run(repo);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.output, /Stryker failed with status 1/u);
+});
+
+test("the command refuses bad settings", async (t) => {
+  const repo = repository(t);
+  repo.save({ "empty.mjs": "export default {};" });
+  for (const env of [
+    { MODE: "all" },
+    { MINUTES: "0" },
+    { MINUTES: "" },
+    { BASE: "" },
+    { BASE: "missing" },
+    { CONFIG: "empty.mjs" },
+  ]) {
+    const result = await run(repo, env);
+    assert.notEqual(result.status, 0, JSON.stringify(env));
+    assert.equal(result.given, null);
+  }
+});
+
+/** Stands in for GitHub's issues, and records what it was sent. */
+async function issues(t, open) {
+  const sent = [];
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const part of request) body += part;
+    const { method, url } = request;
+    if (method !== "GET") sent.push({ method, url, ...JSON.parse(body) });
+    response.end(JSON.stringify(method === "GET" ? open : { html_url: "x" }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return {
+    sent,
+    env: {
+      MODE: "nightly",
+      GITHUB_API_URL: url,
+      GITHUB_REPOSITORY: "o/r",
+      TOKEN: "t",
+    },
+  };
+}
+
+test("a night takes up where the last one stopped, and rests once all is tested", async (t) => {
+  const repo = repository(t);
+  const { env, sent } = await issues(t, []);
+  const keys = ["k0", "k1", "k2", "k3"];
+  repo.save({
+    "events.jsonl": saw({ Killed: 2 }, { covered: 4, keys }),
+    hang: "",
+  });
+  const first = await run(repo, { ...env, MINUTES: "0.02" });
+  assert.equal(first.status, 0, first.output);
+  assert.deepEqual(first.given.options.done, []);
+  assert.equal(readFileSync(join(repo.cwd, "output"), "utf8"), "saved=true\n");
+
+  rmSync(join(repo.cwd, "hang"));
+  const rest = saw({ Killed: 4 }).split("\n");
+  repo.save({ "events.jsonl": [rest[0], rest[3], rest[4], ""].join("\n") });
+  const second = await run(repo, env);
+  assert.deepEqual(second.given.options.done, ["k0", "k1"]);
+  assert.match(second.summary, /2 mutants tonight, and 4 of 4/u);
+  assert.match(second.summary, /Score so far: 100%/u);
+
+  assert.equal((await run(repo, env)).given, null);
+  repo.commit({ "src/x.ts": "new\n" });
+  assert.deepEqual((await run(repo, env)).given.options.done, []);
+  assert.deepEqual(sent, []);
+});
+
+test("results of code that is gone are dropped", async (t) => {
+  const repo = repository(t);
+  const { env } = await issues(t, []);
+  repo.save({ "events.jsonl": saw({ Killed: 9 }, { covered: 20 }), hang: "" });
+  await run(repo, { ...env, MINUTES: "0.02" });
+  repo.save({
+    "events.jsonl": saw(
+      { Killed: 1 },
+      { covered: 5, keys: ["k0", "k7", "new"] },
+    ),
+  });
+  const result = await run(repo, { ...env, MINUTES: "0.02" });
+  assert.match(result.summary, /and 2 of 5 in this round/u);
+});
+
+test("below the goal, a night opens one issue and later updates it", async (t) => {
+  const weak = saw({ Killed: 1, Survived: 1 });
+  const title = "Mutation tests: weak spots in existing code";
+  const none = await issues(t, [{ number: 3, title, pull_request: {} }]);
+  const repo = repository(t);
+  repo.save({ "events.jsonl": weak });
+  const opened = await run(repo, none.env);
+  assert.equal(opened.status, 0, opened.output);
+  assert.equal(none.sent.length, 1);
+  assert.deepEqual([none.sent[0].method, none.sent[0].title], ["POST", title]);
+  assert.match(none.sent[0].body, /`src\/x\.ts:2`/u);
+
+  const one = await issues(t, [{ number: 4, title }]);
+  const again = repository(t);
+  again.save({ "events.jsonl": weak });
+  await run(again, one.env);
+  assert.deepEqual(
+    one.sent.map(({ method, url }) => [method, url]),
+    [["PATCH", "/repos/o/r/issues/4"]],
+  );
+});

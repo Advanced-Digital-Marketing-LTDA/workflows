@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: rewardguard-caller-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A new title or description must not stop the adversarial review, which runs only for new commits.
+  cancel-in-progress: ${{ github.event.action != 'edited' }}
 
 jobs:
   rewardguard:
@@ -22,4 +23,17 @@ jobs:
       node-version: '24'
     secrets:
       TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # Last, because it takes the longest.
+  adversarial-review:
+    needs: rewardguard
+    if: github.event_name == 'pull_request' && github.event.action != 'edited'
+    permissions:
+      contents: read
+    # Langlo PR 204; tools-ref must be the same commit
+    uses: Advanced-Digital-Marketing-LTDA/Langlo/.github/workflows/reusable-adversarial-review.yml@d8eb7d30af784594b5c5e800d99dc9c8d608bba8
+    with:
+      tools-ref: d8eb7d30af784594b5c5e800d99dc9c8d608bba8
+    secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

@@ -30,7 +30,8 @@ test("is a reusable workflow that needs both secrets and defaults to no test run
 });
 
 test("the adversarial review caller passes only the Claude token to one pinned commit", () => {
-  const caller = readFileSync(new URL("../.github/workflows/adversarial-review.yml", import.meta.url), "utf8");
+  const file = readFileSync(new URL("../.github/workflows/rewardguard-check.yml", import.meta.url), "utf8");
+  const caller = job(file, "adversarial-review");
   const uses = [...caller.matchAll(/uses: (\S+)/gu)].map((m) => m[1]);
   assert.equal(uses.length, 1);
   const sha = uses[0].match(/@([a-f0-9]{40})$/u)?.[1];

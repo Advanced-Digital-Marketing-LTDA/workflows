@@ -1,6 +1,5 @@
 // Runs StrykerJS on the code that new and changed tests import, using only those tests, and fails when one of them runs
 // mutated code but detects no mutant. Setup and limits: docs/verify-tests.md.
-import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -10,8 +9,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, matchesGlob, posix, resolve } from "node:path";
+import { join, matchesGlob, posix, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { changesSince } from "../shared/changes.mjs";
+import {
+  literal,
+  readConfig,
+  runStryker,
+  secondsFrom,
+} from "../shared/stryker.mjs";
 
 const STATUSES = new Set([
   "Killed",
@@ -22,8 +28,6 @@ const STATUSES = new Set([
   "CompileError",
   "RuntimeError",
 ]);
-const GIT = "/usr/bin/git";
-const STRYKER = "node_modules/@stryker-mutator/core/bin/stryker.js";
 
 /** A changed line that cannot change what a test checks: blank, a comment or an import. */
 const QUIET = /^[+-]\s*(?:$|\/\/|\/?\*|import\b)/u;
@@ -186,9 +190,6 @@ export function plan(changes, tests) {
   return planned;
 }
 
-/** Stryker reads file names as globs, so brackets, as in SvelteKit's [id] folders, are matched literally. */
-export const literal = (path) => path.replace(/[[\]]/gu, "[$&]");
-
 const WINDOWS = 10;
 const WINDOW_LINES = 3;
 
@@ -223,35 +224,38 @@ export function narrowed(config, testFiles, patterns, reportFile) {
   };
 }
 
-async function readConfig(path) {
-  const full = resolve(path);
-  return full.endsWith(".json")
-    ? JSON.parse(readFileSync(full, "utf8"))
-    : (await import(pathToFileURL(full).href)).default;
+/** The report of a run that was stopped, from the results that had arrived. Stryker counts these lines from 0. */
+export function partialReport(events) {
+  const start = events.find(({ type }) => type === "tests");
+  if (!start) return undefined;
+  const testFiles = {};
+  for (const { id, name, fileName, startPosition } of start.tests) {
+    if (!fileName) continue;
+    const file = relative(process.cwd(), resolve(fileName));
+    testFiles[file] ??= { tests: [] };
+    testFiles[file].tests.push({
+      id,
+      name,
+      ...(startPosition && {
+        location: { start: { line: startPosition.line + 1 } },
+      }),
+    });
+  }
+  const mutants = events.filter(({ type }) => type === "result");
+  return { files: { all: { mutants } }, testFiles };
 }
 
-function runStryker(config, testFiles, patterns) {
-  if (!existsSync(STRYKER))
-    throw new Error(
-      `${STRYKER} is missing. Install the project's packages before this step.`,
-    );
+/** Runs Stryker on these tests. The report is undefined when the time was up before Stryker knew the tests. */
+function mutate(config, testFiles, patterns, seconds) {
   const folder = mkdtempSync(join(tmpdir(), "verify-tests-"));
   const reportFile = join(folder, "report.json");
-  const configFile = join(folder, "stryker.config.json");
-  writeFileSync(
-    configFile,
-    JSON.stringify(narrowed(config, testFiles, patterns, reportFile)),
+  const { events, finished } = runStryker(
+    narrowed(config, testFiles, patterns, reportFile),
+    seconds,
   );
-  const run = spawnSync(process.execPath, [STRYKER, "run", configFile], {
-    stdio: "inherit",
-  });
-  if (run.error) throw run.error;
-  if (run.status !== 0)
-    throw new Error(
-      `Stryker failed with ${run.signal ?? `status ${run.status}`}.`,
-    );
+  if (!finished) return { report: partialReport(events), finished };
   if (!existsSync(reportFile)) throw new Error("Stryker wrote no report.");
-  return JSON.parse(readFileSync(reportFile, "utf8"));
+  return { report: JSON.parse(readFileSync(reportFile, "utf8")), finished };
 }
 
 /**
@@ -289,38 +293,58 @@ function withOnly(open, action) {
 /**
  * Judges the changed tests in two rounds. One detected mutant proves a test, so the first round mutates only a sample of
  * each imported file. The second mutates everything the unproven tests' files import and, with Vitest, runs only those
- * tests.
+ * tests. The first round takes at most half the time. A stopped round still proves tests, but condemns none.
  */
-function judge(changes, planned, config) {
-  if (planned.size === 0) return verify({ files: {}, testFiles: {} }, changes);
+function judge(changes, planned, config, seconds) {
+  if (planned.size === 0)
+    return { ...verify({ files: {}, testFiles: {} }, changes), late: [] };
+  const deadline = Date.now() + seconds * 1000;
   const importedBy = (files) => [
     ...new Set(files.flatMap((file) => planned.get(file))),
   ];
   const lines = (path) => readFileSync(path, "utf8").split("\n").length;
   const all = [...planned.keys()];
-  const first = verify(
-    runStryker(
-      config,
-      all,
-      importedBy(all).flatMap((path) => sample(path, lines(path))),
-    ),
-    changes,
+  const sampled = mutate(
+    config,
+    all,
+    importedBy(all).flatMap((path) => sample(path, lines(path))),
+    seconds / 2,
   );
+  if (!sampled.report) {
+    const rest = new Map([...changes].filter(([file]) => !planned.has(file)));
+    return {
+      ...verify({ files: {}, testFiles: {} }, rest),
+      late: all.map((file) => ({ file })),
+    };
+  }
+  const first = verify(sampled.report, changes);
+  const unproven = [...first.useless, ...first.unchecked];
+  // Without names, Stryker ran no test in the file, so there is none to run again.
+  const again = unproven.filter(({ names }) => names);
+  if (again.length === 0) return { ...first, late: [] };
   const open = new Map();
-  for (const { file, first: start, names } of [
-    ...first.useless,
-    ...first.unchecked,
-  ]) {
-    // Without names, Stryker ran no test in the file, so there is none to run again.
-    if (!names) continue;
+  for (const { file, first: start, names } of again) {
     const byLine = open.get(file) ?? new Map();
     byLine.set(start, new Set([...(byLine.get(start) ?? []), ...names]));
     open.set(file, byLine);
   }
-  if (open.size === 0) return first;
   const files = [...open.keys()];
-  const rerun = () => runStryker(config, files, importedBy(files).map(literal));
-  const report = withOnly(open, rerun);
+  const { report, finished } = withOnly(open, () =>
+    mutate(
+      config,
+      files,
+      importedBy(files).map(literal),
+      Math.max(1, (deadline - Date.now()) / 1000),
+    ),
+  );
+  const unnamed = first.unchecked.filter(({ names }) => !names);
+  if (!report)
+    return {
+      useless: [],
+      unchecked: unnamed,
+      verified: first.verified,
+      late: again,
+    };
   const second = verify(
     report,
     new Map(files.map((file) => [file, changes.get(file)])),
@@ -328,75 +352,24 @@ function judge(changes, planned, config) {
   );
   const judged =
     second.verified + second.useless.length + second.unchecked.length;
-  const expected =
-    first.useless.length + first.unchecked.filter(({ names }) => names).length;
-  if (judged !== expected)
+  if (judged !== again.length)
     throw new Error(
-      `The second round judged ${judged} test(s) instead of ${expected}.`,
+      `The second round judged ${judged} test(s) instead of ${again.length}.`,
     );
-  return {
-    useless: second.useless,
-    unchecked: [
-      ...first.unchecked.filter(({ names }) => !names),
-      ...second.unchecked,
-    ],
-    verified: first.verified + second.verified,
-  };
-}
-
-function git(...args) {
-  const run = spawnSync(GIT, args, {
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  });
-  if (run.error) throw run.error;
-  if (run.status !== 0)
-    throw new Error(`git ${args.join(" ")} failed: ${run.stderr.trim()}`);
-  return run.stdout;
-}
-
-/** Test files added or changed since the base commit, relative to the current folder, with their touched lines. */
-export function changesSince(base, tests) {
-  if (!base) throw new Error("base is empty; pass the commit to compare with.");
-  const commit = git(
-    "rev-parse",
-    "--verify",
-    "--end-of-options",
-    `${base}^{commit}`,
-  ).trim();
-  const range = `${commit}...HEAD`;
-  const root = git("rev-parse", "--show-prefix").replace(/\n$/u, "");
-  const options = ["--find-renames", "--relative", range, "--"];
-  const fields = git(
-    "diff",
-    "--name-status",
-    "-z",
-    "--diff-filter=AMR",
-    ...options,
-    ".",
-  ).split("\0");
-  const changes = new Map();
-  for (let at = 0; fields[at];) {
-    // A rename lists the old path first; git needs both to compare the file with its earlier version.
-    const paths = fields.slice(
-      at + 1,
-      at + (fields[at].startsWith("R") ? 3 : 2),
-    );
-    at += 1 + paths.length;
-    if (!matchesGlob(paths.at(-1), tests)) continue;
-    const diff = git(
-      "diff",
-      "--unified=0",
-      "--no-color",
-      "--no-ext-diff",
-      "--text",
-      ...options,
-      ...paths.map((path) => `:(top,literal)${root}${path}`),
-    );
-    const ranges = touchedLines(diff);
-    if (ranges.length > 0) changes.set(paths.at(-1), ranges);
-  }
-  return changes;
+  const verified = first.verified + second.verified;
+  return finished
+    ? {
+        useless: second.useless,
+        unchecked: [...unnamed, ...second.unchecked],
+        verified,
+        late: [],
+      }
+    : {
+        useless: [],
+        unchecked: unnamed,
+        verified,
+        late: [...second.useless, ...second.unchecked],
+      };
 }
 
 const oneLine = (text) => String(text).replace(/[\r\n`]+/gu, " ");
@@ -411,11 +384,11 @@ const code = (text) => "`" + oneLine(text) + "`";
 const where = ({ file, line, names }) =>
   line ? `${code(file + ":" + line)} ${code(names[0])}` : code(file);
 
-function render({ useless, unchecked, verified }) {
+function render({ useless, unchecked, verified, late }) {
   const lines = [
     "## Test verification",
     "",
-    `New or changed tests: ${verified} verified, ${useless.length} detect nothing, ${unchecked.length} not checked`,
+    `New or changed tests: ${verified} verified, ${useless.length} detect nothing, ${unchecked.length} not checked${late.length > 0 ? `, ${late.length} out of time` : ""}`,
   ];
   if (useless.length > 0)
     lines.push(
@@ -434,19 +407,36 @@ function render({ useless, unchecked, verified }) {
       "",
       ...unchecked.map((test) => `- ${where(test)}`),
     );
+  if (late.length > 0)
+    lines.push(
+      "",
+      "### Out of time: these detected nothing before the limit",
+      "",
+      ...late.map((test) => `- ${where(test)}`),
+    );
   return `${lines.join("\n")}\n`;
 }
 
 export async function main(env) {
-  const { BASE, TESTS, CONFIG, PROJECT_PATH, GITHUB_STEP_SUMMARY } = env;
+  const { BASE, TESTS, CONFIG, MINUTES, PROJECT_PATH, GITHUB_STEP_SUMMARY } =
+    env;
   if (!TESTS)
     throw new Error("tests is empty; pass the glob of the unit test files.");
-  const changes = changesSince(BASE, TESTS);
+  const seconds = secondsFrom(MINUTES);
+  const changes = changesSince(
+    BASE,
+    (path) => matchesGlob(path, TESTS),
+    touchedLines,
+  );
   const config = await readConfig(CONFIG);
-  const result = judge(changes, plan(changes, TESTS), config);
+  const result = judge(changes, plan(changes, TESTS), config, seconds);
   const summary = render(result);
   console.log(summary);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, summary);
+  if (result.late.length > 0)
+    console.log(
+      `::warning title=Verify tests::The ${MINUTES}-minute limit ran out before ${result.late.length} new or changed test(s) or file(s) detected a fault, so they are not verified.`,
+    );
   for (const { file, line, names, ran } of result.useless) {
     const message = escapeData(
       `"${names[0]}" runs ${ran} mutant(s) and detects none. Make it fail when the code it covers is wrong.`,
