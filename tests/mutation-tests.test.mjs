@@ -469,6 +469,10 @@ test("with a test glob, more files follow until something is mutated or half the
   assert.match(none.summary, /nothing to mutate/u);
   assert.equal(none.output.match(/^Running:$/gmu).length, 3);
 
+  const late = await run(repo, { ...env, MINUTES: "0.0001" });
+  assert.equal(late.status, 0, late.output);
+  assert.match(late.output, /^::warning title=Mutation tests::The first/mu);
+
   repo.save({ "run.json": saw({ Killed: 4 }, 9) });
   const all = await run(repo, env);
   assert.match(all.summary, /Tested 12 of 27 mutants, chosen at random/u);

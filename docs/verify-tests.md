@@ -19,7 +19,7 @@ together take about 5 minutes and always finish.
 | Detects nothing | A new or changed test ran at least one killed or surviving mutant, and killed none | Fails |
 | Verified | It killed at least one mutant | Passes |
 | Not checked | It ran no mutated code, or ran only mutants that timed out | Listed |
-| Unproven | It detected nothing in the second round, which planted only a part of the faults | Listed, with a warning |
+| Unproven | The second round planted only a part of the faults, and the test ran fewer than 50 of them and detected none | Listed, with a warning |
 
 - fast-check properties are judged like any other test. A property whose generator never produces useful input detects
   nothing, so it fails.

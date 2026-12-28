@@ -1,6 +1,6 @@
 // Mutation tests of TypeScript and JavaScript with the repository's own StrykerJS.
 import { matchesGlob } from "node:path";
-import { changedLines, changesSince, head } from "../shared/changes.mjs";
+import { changedLines, changesSince, startOf } from "../shared/changes.mjs";
 import { closestTests } from "../shared/imports.mjs";
 import { seeded, shuffle } from "../shared/sampler.mjs";
 import { literal, readConfig, runStryker } from "../shared/stryker.mjs";
@@ -61,11 +61,11 @@ export function fewFiles(testsOf, random) {
 
 /**
  * Tests the changed lines when the whole suite takes too long: random files with only the tests closest to them, and then
- * more files while less than half of the time is used or nothing was found to mutate.
+ * more files while less than half of the time is used, or all of it while nothing was found to mutate.
  */
 function testClosest(config, lines, milliseconds, { BASE, TESTS }) {
   const start = Date.now();
-  const seed = head();
+  const seed = startOf(BASE);
   const random = seeded(seed);
   const changedTests = changesSince(
     BASE,
@@ -76,10 +76,7 @@ function testClosest(config, lines, milliseconds, { BASE, TESTS }) {
   const left = closestTests(all, TESTS, changedTests, MOST_TESTS);
   const tested = { results: [], chosen: 0, total: 0 };
   let testFiles = [];
-  while (
-    left.size > 0 &&
-    (tested.total === 0 || Date.now() - start < milliseconds / 2)
-  ) {
+  do {
     const { files, tests } = fewFiles(left, random);
     // What no test reaches comes last. Any test shows Stryker that nothing covers it.
     if (tests.length > 0) testFiles = tests;
@@ -101,7 +98,10 @@ function testClosest(config, lines, milliseconds, { BASE, TESTS }) {
     tested.results.push(...results);
     tested.chosen += chosen;
     tested.total += total;
-  }
+  } while (
+    left.size > 0 &&
+    Date.now() - start < (tested.total === 0 ? milliseconds : milliseconds / 2)
+  );
   const files = { tested: all.length - left.size, all: all.length };
   return { ...tested, files };
 }
@@ -133,7 +133,7 @@ export async function withStryker(env) {
       if (env.TESTS) return testClosest(config, lines, milliseconds, env);
       return test(
         { ...config, mutate: patternsFor(lines) },
-        { lines, deadline, seed: head() },
+        { lines, deadline, seed: startOf(env.BASE) },
       );
     },
     nightly: (share) => test(config, { share }),

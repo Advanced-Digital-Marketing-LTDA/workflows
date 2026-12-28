@@ -67,6 +67,13 @@ function changed(tool, milliseconds, env) {
   const { goal } = tool;
   const heading = ["## Mutation tests on changed lines", ""];
   const tested = tool.changed(milliseconds);
+  const { files } = tested ?? {};
+  if (tested?.total === 0 && files?.tested < files?.all) {
+    const reason = `The first ${files.tested} of ${files.all} changed files have nothing to mutate, and there was no time for the others.`;
+    say([...heading, reason], env.GITHUB_STEP_SUMMARY);
+    console.log(`::warning title=Mutation tests::${reason}`);
+    return 0;
+  }
   if (!tested || tested.total === 0) {
     say(
       [...heading, "The change has nothing to mutate."],

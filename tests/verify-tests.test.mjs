@@ -391,7 +391,7 @@ const report = ["prepared-" + (rounds.length + 1) + ".json", "prepared.json"].fi
 if (report) copyFileSync(report, config.jsonReporter.fileName);
 const sample = "sample-" + (rounds.length + 1) + ".json";
 if (existsSync(sample)) copyFileSync(sample, process.env.SAMPLE_RESULT);
-else writeFileSync(process.env.SAMPLE_RESULT, '{"chosen":1,"total":1}');
+else writeFileSync(process.env.SAMPLE_RESULT, '{"chosen":999,"total":999}');
 `;
 
 /** A real repository: `before` is the base commit, `after` the change, and `later` is committed on the base branch afterwards. */
@@ -780,6 +780,27 @@ test("a test that detects nothing in only a sample of the mutants is unproven, w
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.summary, /0 detect nothing, .* 1 unproven/u);
   assert.match(result.stdout, /^::warning title=Verify tests::/mu);
+});
+
+test("a test that runs fifty mutants of a sample and detects none fails", (t) => {
+  const verdict = (count) => {
+    const repo = repository(t, weakened);
+    const many = onlyFirstKills();
+    many.files["src/x.ts"].mutants.push(
+      ...Array.from({ length: count - 1 }, () => mutant("Survived", ["b"])),
+    );
+    repo.save({ "sample-2.json": '{"chosen":60,"total":90}' });
+    return run(repo, many).status;
+  };
+  assert.deepEqual([verdict(49), verdict(50)], [0, 1]);
+});
+
+test("a run that tested more mutants than were chosen is refused", (t) => {
+  const repo = repository(t, weakened);
+  repo.save({ "sample-1.json": '{"chosen":0,"total":90}' });
+  const result = run(repo, onlyFirstKills());
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /does not fit this version of Stryker/u);
 });
 
 test("a sample in the first round alone leaves the verdict to the second", (t) => {

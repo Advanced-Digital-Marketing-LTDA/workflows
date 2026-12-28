@@ -3,7 +3,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { matchesGlob, posix } from "node:path";
 import { pathToFileURL } from "node:url";
-import { changesSince, head } from "../shared/changes.mjs";
+import { changesSince, startOf } from "../shared/changes.mjs";
 import { importedFiles } from "../shared/imports.mjs";
 import {
   literal,
@@ -218,13 +218,16 @@ function withOnly(open, action) {
   }
 }
 
+/** A test that detects one in 16 of its mutants misses this many in a row less than once in 20 times. */
+const ENOUGH = 50;
+
 /**
  * Judges the changed tests in two rounds. One detected mutant proves a test, so the first round mutates only a sample of
  * each imported file. The second mutates everything the unproven tests' files import and, with Vitest, runs only those
- * tests. Each round runs a random sample that should fit in its half of the time. A test that detects nothing in only a
- * part of the mutants is `open`: neither proven nor condemned.
+ * tests. Each round runs a random sample that should fit in its half of the time. When the second is only a part, a test
+ * that ran few mutants and detected none is `open`: neither proven nor condemned.
  */
-function judge(changes, planned, config, milliseconds) {
+function judge(changes, planned, config, milliseconds, seed) {
   if (planned.size === 0)
     return { ...verify({ files: {}, testFiles: {} }, changes), open: [] };
   const deadline = Date.now() + milliseconds;
@@ -237,7 +240,7 @@ function judge(changes, planned, config, milliseconds) {
   const first = verify(
     runStryker(narrowed(config, all, patterns), {
       deadline: deadline - milliseconds / 2,
-      seed: head(),
+      seed,
     }).report,
     changes,
   );
@@ -256,7 +259,7 @@ function judge(changes, planned, config, milliseconds) {
   const { report, chosen, total } = withOnly(unproven, () =>
     runStryker(narrowed(config, files, importedBy(files).map(literal)), {
       deadline,
-      seed: head(),
+      seed,
     }),
   );
   const second = verify(
@@ -274,10 +277,13 @@ function judge(changes, planned, config, milliseconds) {
   const verified = first.verified + second.verified;
   if (chosen < total)
     return {
-      useless: [],
+      useless: second.useless.filter(({ ran }) => ran >= ENOUGH),
       unchecked: unnamed,
       verified,
-      open: [...second.useless, ...second.unchecked],
+      open: [
+        ...second.useless.filter(({ ran }) => ran < ENOUGH),
+        ...second.unchecked,
+      ],
     };
   return {
     useless: second.useless,
@@ -344,7 +350,13 @@ export async function main(env) {
     touchedLines,
   );
   const config = await readConfig(CONFIG);
-  const result = judge(changes, plan(changes, TESTS), config, milliseconds);
+  const result = judge(
+    changes,
+    plan(changes, TESTS),
+    config,
+    milliseconds,
+    startOf(BASE),
+  );
   const summary = render(result);
   console.log(summary);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, summary);

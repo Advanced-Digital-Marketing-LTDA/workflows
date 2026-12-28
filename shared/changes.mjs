@@ -14,8 +14,11 @@ export function git(...args) {
   return run.stdout;
 }
 
-/** The checked-out commit, which seeds samples so that running a job again tests the same. */
-export const head = () => git("rev-parse", "HEAD").trim();
+/**
+ * The commit a change starts from. It seeds samples, so that running a job again or pushing another commit does not draw
+ * new ones.
+ */
+export const startOf = (base) => git("merge-base", base, "HEAD").trim();
 
 /** The lines a zero-context diff adds or changes. Lines that were only deleted leave no new code. */
 export function changedLines(diff) {

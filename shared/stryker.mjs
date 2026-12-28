@@ -71,5 +71,14 @@ export function runStryker(config, wish) {
   for (const name of ["report.json", "sample.json"])
     if (!existsSync(file(name))) throw new Error(`Stryker wrote no ${name}.`);
   const read = (name) => JSON.parse(readFileSync(file(name), "utf8"));
-  return { report: read("report.json"), ...read("sample.json") };
+  const report = read("report.json");
+  const sample = read("sample.json");
+  const tested = Object.values(report.files)
+    .flatMap(({ mutants }) => mutants)
+    .filter(({ status }) => status !== "Ignored").length;
+  if (tested > sample.chosen)
+    throw new Error(
+      `Stryker tested ${tested} mutants instead of the ${sample.chosen} chosen, so shared/sampler.mjs does not fit this version of Stryker.`,
+    );
+  return { report, ...sample };
 }

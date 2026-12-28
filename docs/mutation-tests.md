@@ -16,7 +16,7 @@ gets a report.
 Only mutants that lie fully on lines the pull request adds or changes count. Stryker first runs the tests once without a
 mutant, which shows how long the tests for each mutant take. The action then picks mutants at random until they fill the
 rest of the 5 minutes, so the run always finishes. It tests at least 10, or all if there are fewer. The
-commit seeds the sample, so running a job again starts with the same mutants.
+commit the pull request starts from seeds the sample, so a rerun or another push does not draw a new one.
 
 In a pull request job that has already installed the packages and started any services the unit tests need, check out with
 `fetch-depth: 0` and add:
