@@ -53,19 +53,35 @@ function* steps(file, importers) {
   }
 }
 
+/** Folders and file names, without extensions, that two paths have in common from the start. */
+function shared(one, other) {
+  const parts = (path) => path.replace(/\.[^/]*$/u, "").split("/");
+  const theirs = parts(other);
+  const differs = parts(one).findIndex((part, at) => part !== theirs[at]);
+  return differs === -1 ? Infinity : differs;
+}
+
 /**
  * For each file, the tests closest to it: the ones that import it or, when none does, the ones that import it through the
- * fewest other files. Changed tests that reach a file in any number of steps are included.
+ * fewest other files. Of these, `most` are taken: changed ones first, then the file's own test, then those in the nearest
+ * folders. Changed tests that reach a file in more steps are candidates too.
  * @param tests glob of the test files
  */
-export function closestTests(files, tests, changedTests) {
+export function closestTests(files, tests, changedTests, most) {
   const importers = importersOf();
   const testsOf = (file) => {
     const reached = [...steps(file, importers)]
       .map((step) => step.filter((path) => matchesGlob(path, tests)))
       .filter((step) => step.length > 0);
     const changed = reached.flat().filter((test) => changedTests.has(test));
-    return [...new Set([...(reached[0] ?? []), ...changed])];
+    return [...new Set([...changed, ...(reached[0] ?? [])])]
+      .sort(
+        (one, other) =>
+          changedTests.has(other) - changedTests.has(one) ||
+          Math.sign(shared(file, other) - shared(file, one)) ||
+          one.localeCompare(other),
+      )
+      .slice(0, most);
   };
   return new Map(files.map((file) => [file, testsOf(file)]));
 }

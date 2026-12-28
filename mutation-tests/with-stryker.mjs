@@ -70,7 +70,7 @@ function testClosest(config, lines, milliseconds, { BASE, TESTS }) {
     changedLines,
   );
   const all = Object.keys(lines);
-  const left = closestTests(all, TESTS, changedTests);
+  const left = closestTests(all, TESTS, changedTests, MOST_TESTS);
   const tested = { results: [], chosen: 0, total: 0 };
   let testFiles = [];
   while (

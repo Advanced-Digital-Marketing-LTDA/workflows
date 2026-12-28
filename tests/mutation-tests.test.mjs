@@ -401,6 +401,38 @@ test("with a test glob, changed code that no test reaches fails", async (t) => {
   assert.equal(result.given, null);
 });
 
+test("of many tests that import a file, ten run: changed ones, its own and those nearby", async (t) => {
+  const repo = repository(t);
+  const from = (path) => `import "${path}";\n`;
+  const near = Array.from({ length: 6 }, (_, id) => `src/a/n${id}.test.ts`);
+  const far = Array.from({ length: 9 }, (_, id) => `src/b/f${id}.test.ts`);
+  repo.commit({
+    "src/a/y.ts": "one\n",
+    "src/a/y.test.ts": from("./y"),
+    ...Object.fromEntries(near.map((path) => [path, from("./y")])),
+    ...Object.fromEntries(far.map((path) => [path, from("../a/y")])),
+  });
+  repo.commit({
+    "src/a/y.ts": "two\n",
+    "src/b/f8.test.ts": `${from("../a/y")}new\n`,
+  });
+  repo.save({
+    "run.json": saw({ Killed: 1 }),
+    "stryker.config.mjs": CONFIG.replace("]", ', "!src/**/*.test.ts"]'),
+  });
+  const { given } = await run(repo, {
+    TESTS: "src/**/*.test.ts",
+    BASE: "HEAD~1",
+  });
+  assert.deepEqual(given.config.testFiles, [
+    ...near,
+    "src/a/y.test.ts",
+    "src/b/f0.test.ts",
+    "src/b/f1.test.ts",
+    "src/b/f8.test.ts",
+  ]);
+});
+
 test("with a test glob, more files follow until something is mutated or half the time is used", async (t) => {
   const repo = repository(t);
   const names = Array.from({ length: 24 }, (_, id) => `src/f${id}`);
