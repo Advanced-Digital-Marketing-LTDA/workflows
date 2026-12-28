@@ -1,14 +1,15 @@
 # Mutation tests
 
-This action runs the repository's own StrykerJS for a limited time and scores what it got through. It installs nothing and
-calls no model. It has two modes.
+This action runs mutation tests for a limited time and scores what it got through. It uses the repository's own StrykerJS,
+or [cargo-mutants](https://mutants.rs) for Rust. It installs nothing and calls no model. It has two modes.
 
 | Mode | Runs on | Mutates | Below the goal |
 |---|---|---|---|
 | `changed` | Pull requests | Only mutants that lie fully on lines the pull request adds or changes | Fails |
 | `nightly` | A schedule on `main` | The next part of all the code | Opens or updates one issue |
 
-The goal is `thresholds.break` in the Stryker config. Without one, the score is only reported.
+The goal is `thresholds.break` in the Stryker config. Without one, the score is only reported. For
+Rust, it is the `goal` input.
 
 ## Pull requests
 
@@ -56,16 +57,35 @@ permissions:
     minutes: "60"
 ```
 
+## Rust
+
+Install cargo-mutants, and cargo-nextest if the repository uses it, before this step. It tests two mutants at a time.
+
+```yaml
+- uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@<published-commit-sha>
+  with:
+    tool: cargo-mutants
+    package: simulation
+    goal: "80"
+    base: origin/${{ github.base_ref }}
+```
+
+On pull requests, cargo-mutants does not first run the tests without a mutant, so the job must `need` the one that does. A
+mutant counts as on changed lines when the code it replaces touches one.
+
 ## Inputs
 
 | Input | Default | Meaning |
 |---|---|---|
 | `mode` | `changed` | `changed` or `nightly` |
 | `base` | none | For `changed`: commit SHA or remote branch to compare with |
-| `config` | `stryker.config.mjs` | The repository's Stryker config, `.mjs`, `.js` or `.json`. It needs a `mutate` list |
+| `tool` | `stryker` | `stryker` or `cargo-mutants` |
+| `package` | none | For `cargo-mutants`: the package to test |
+| `goal` | none | For `cargo-mutants`: the lowest score that passes, in percent |
+| `config` | `stryker.config.mjs` | For `stryker`: the repository's config, `.mjs`, `.js` or `.json`. It needs a `mutate` list |
 | `tests` | none | For `changed`: glob of the unit test files, to run only the tests closest to the changed code |
-| `working-directory` | `.` | Folder with the `package.json` that installs Stryker |
+| `working-directory` | `.` | Folder with the `package.json` that installs Stryker, or the Cargo workspace |
 | `minutes` | `5` | Longest time to test |
 
-The run keeps the repository's Stryker settings. It overrides the reporters, the thresholds and `incremental`, and for
+A Stryker run keeps the repository's settings. It overrides the reporters, the thresholds and `incremental`, and for
 pull requests the files to mutate. Pin the full SHA of a commit on `main`.

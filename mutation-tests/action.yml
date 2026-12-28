@@ -1,5 +1,5 @@
 name: Mutation tests
-description: Run StrykerJS for a limited time, on the lines a pull request changes or, night by night, on all the code.
+description: Run StrykerJS or cargo-mutants for a limited time, on the lines a pull request changes or, night by night, on all the code.
 inputs:
   mode:
     description: changed tests the lines changed since base. nightly tests the next part of all the code.
@@ -8,15 +8,25 @@ inputs:
   base:
     description: For changed, the commit SHA or remote branch to compare with, such as origin/main. Check out with fetch-depth 0.
     required: false
+  tool:
+    description: stryker for TypeScript and JavaScript, or cargo-mutants for Rust.
+    required: false
+    default: stryker
+  package:
+    description: For cargo-mutants, the package to test.
+    required: false
+  goal:
+    description: For cargo-mutants, the lowest score that passes, in percent.
+    required: false
   config:
-    description: The repository's Stryker config file, relative to working-directory. Its thresholds.break is the goal.
+    description: For stryker, the repository's config file, relative to working-directory. Its thresholds.break is the goal.
     required: false
     default: stryker.config.mjs
   tests:
-    description: For changed, glob of the unit test files. Set it when the whole suite takes minutes, and only the tests closest to the changed code run.
+    description: For changed with stryker, glob of the unit test files. Set it when the whole suite takes minutes, and only the tests closest to the changed code run.
     required: false
   working-directory:
-    description: Folder with the package.json that installs Stryker, relative to the repository root.
+    description: Folder with the package.json that installs Stryker, or the Cargo workspace, relative to the repository root.
     required: false
     default: "."
   minutes:
@@ -29,24 +39,27 @@ runs:
     - if: inputs.mode == 'nightly'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/mutation-tests/${{ inputs.working-directory }}/${{ inputs.config }}.state.json
-        key: mutation-tests-${{ github.workflow }}-${{ inputs.working-directory }}-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: mutation-tests-${{ github.workflow }}-${{ inputs.working-directory }}-${{ inputs.config }}-
+        path: ${{ runner.temp }}/mutation-tests/${{ inputs.working-directory }}/${{ inputs.package || inputs.config }}.state.json
+        key: mutation-tests-${{ github.workflow }}-${{ inputs.working-directory }}-${{ inputs.package || inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: mutation-tests-${{ github.workflow }}-${{ inputs.working-directory }}-${{ inputs.package || inputs.config }}-
     - id: test
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         MODE: ${{ inputs.mode }}
         BASE: ${{ inputs.base }}
+        TOOL: ${{ inputs.tool }}
+        PACKAGE: ${{ inputs.package }}
+        GOAL: ${{ inputs.goal }}
         TESTS: ${{ inputs.tests }}
         CONFIG: ${{ inputs.config }}
         MINUTES: ${{ inputs.minutes }}
-        STATE: ${{ runner.temp }}/mutation-tests/${{ inputs.working-directory }}/${{ inputs.config }}.state.json
+        STATE: ${{ runner.temp }}/mutation-tests/${{ inputs.working-directory }}/${{ inputs.package || inputs.config }}.state.json
         TOKEN: ${{ inputs.mode == 'nightly' && github.token || '' }}
         SCRIPT: ${{ github.action_path }}/mutation-tests.mjs
       run: node "$SCRIPT"
     - if: ${{ !cancelled() && steps.test.outputs.saved == 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/mutation-tests/${{ inputs.working-directory }}/${{ inputs.config }}.state.json
-        key: mutation-tests-${{ github.workflow }}-${{ inputs.working-directory }}-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/mutation-tests/${{ inputs.working-directory }}/${{ inputs.package || inputs.config }}.state.json
+        key: mutation-tests-${{ github.workflow }}-${{ inputs.working-directory }}-${{ inputs.package || inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}

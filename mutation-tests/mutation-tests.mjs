@@ -1,4 +1,4 @@
-// Runs StrykerJS for a limited time, on the lines a pull request changes or on the next part of all the code, and scores
+// Runs mutation tests for a limited time, on the lines a pull request changes or on the next part of all the code, and scores
 // what it got through. Setup and limits: docs/mutation-tests.md.
 import {
   appendFileSync,
@@ -7,61 +7,19 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, matchesGlob } from "node:path";
+import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { changesSince, git } from "../shared/changes.mjs";
-import { closestTests } from "../shared/imports.mjs";
-import {
-  literal,
-  readConfig,
-  runStryker,
-  secondsFrom,
-} from "../shared/stryker.mjs";
+import { git } from "../shared/changes.mjs";
+import { secondsFrom } from "../shared/stryker.mjs";
+import { code } from "./text.mjs";
+import { withCargo } from "./with-cargo.mjs";
+import { withStryker } from "./with-stryker.mjs";
 
+const TOOLS = { stryker: withStryker, "cargo-mutants": withCargo };
 const TITLE = "Mutation tests: weak spots in existing code";
 const LISTED = 50;
 const DETECTED = new Set(["Killed", "Timeout"]);
 const MISSED = new Set(["Survived", "NoCoverage"]);
-
-/** The lines a zero-context diff adds or changes. Lines that were only deleted leave no new code. */
-export function changedLines(diff) {
-  return [...diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gmu)]
-    .map(([, start, count]) => ({
-      first: Number(start),
-      last: Number(start) + Number(count ?? 1) - 1,
-    }))
-    .filter(({ first, last }) => last >= first);
-}
-
-/** Whether the repository's own `mutate` list includes a file. As in Stryker, a later pattern overrules an earlier one. */
-export function isMutated(file, patterns) {
-  return patterns.reduce((included, pattern) => {
-    const negated = pattern.startsWith("!");
-    return matchesGlob(file, negated ? pattern.slice(1) : pattern)
-      ? !negated
-      : included;
-  }, false);
-}
-
-/** The Stryker patterns for the changed lines. Stryker cannot join a line range to a glob, so a bracketed file goes whole. */
-export function patternsFor(lines) {
-  return Object.entries(lines).flatMap(([file, ranges]) =>
-    literal(file) === file
-      ? ranges.map(({ first, last }) => `${file}:${first}-${last}`)
-      : [literal(file)],
-  );
-}
-
-/** The repository's own Stryker config, narrowed to these patterns. */
-export function limited(config, patterns) {
-  return {
-    ...config,
-    mutate: patterns ?? config.mutate,
-    incremental: false,
-    reporters: [],
-    thresholds: { high: 100, low: 0, break: null },
-  };
-}
 
 /**
  * The score of a run, which may have been stopped early. Stryker reports code that no test covers at once and the rest
@@ -80,27 +38,8 @@ export function score({ covered, uncovered }, results, finished) {
   return (100 * share * weight) / (weight + uncovered);
 }
 
-/** Tests mutants until all are done or the time is up. */
-function test(config, options, seconds) {
-  const { events, finished } = runStryker(config, seconds, options);
-  const plan = events.find(({ type }) => type === "plan");
-  if (!plan && finished)
-    throw new Error(
-      "Stryker ended without a plan, so its results prove nothing.",
-    );
-  return {
-    plan,
-    results: events.filter(({ type }) => type === "result"),
-    finished,
-  };
-}
-
-const code = (text) => {
-  const line = String(text).replace(/[\r\n`]+/gu, " ");
-  return "`" + (line.length > 120 ? `${line.slice(0, 117)}...` : line) + "`";
-};
-const describe = ({ file, line, mutatorName, replacement, status }) =>
-  `- ${code(`${file}:${line}`)} ${mutatorName}, replaced with ${code(replacement)}${status === "NoCoverage" ? " (no test runs this code)" : ""}`;
+const describe = ({ file, line, change, status }) =>
+  `- ${code(`${file}:${line}`)} ${change}${status === "NoCoverage" ? " (no test runs this code)" : ""}`;
 
 function list(missed) {
   const sorted = [...missed].sort(
@@ -123,44 +62,17 @@ function say(lines, summaryFile) {
   if (summaryFile) appendFileSync(summaryFile, text);
 }
 
-/** The tests to run when the whole suite takes too long. */
-function testsFor(lines, { BASE, TESTS }) {
-  const changedTests = changesSince(
-    BASE,
-    (path) => matchesGlob(path, TESTS),
-    changedLines,
-  );
-  const files = Object.keys(lines);
-  const tests = closestTests(files, TESTS, changedTests);
-  if (tests.length === 0)
-    throw new Error(`No test matching ${TESTS} reaches ${files.join(", ")}.`);
-  console.log(`Running ${tests.length} test file(s):\n${tests.join("\n")}`);
-  return tests.map(literal);
-}
-
-function changed(config, goal, seconds, env) {
-  const lines = Object.fromEntries(
-    changesSince(
-      env.BASE,
-      (path) => isMutated(path, config.mutate),
-      changedLines,
-    ),
-  );
-  if (Object.keys(lines).length === 0) {
+function changed(tool, seconds, env) {
+  const { goal } = tool;
+  const tested = tool.changed(seconds);
+  if (!tested) {
     say(
       ["## Mutation tests", "", "No changed code to test."],
       env.GITHUB_STEP_SUMMARY,
     );
     return 0;
   }
-  const { plan, results, finished } = test(
-    {
-      ...limited(config, patternsFor(lines)),
-      ...(env.TESTS && { testFiles: testsFor(lines, env) }),
-    },
-    { lines },
-    seconds,
-  );
+  const { plan, results, finished } = tested;
   const total = plan && plan.covered + plan.uncovered;
   const heading = ["## Mutation tests on changed lines", ""];
   if (total === 0) {
@@ -202,9 +114,9 @@ function changed(config, goal, seconds, env) {
 /** Keeps what is known of the mutants still in the code, and adds the new results. */
 export function advance(state, plan, results, finished, tree) {
   const known = { ...state.results };
-  for (const { key, status, file, line, mutatorName, replacement } of results)
+  for (const { key, status, file, line, change } of results)
     known[key] = MISSED.has(status)
-      ? { status, file, line, mutatorName, replacement }
+      ? { status, file, line, change }
       : { status };
   const current = new Set(plan.keys);
   return {
@@ -255,7 +167,8 @@ export async function report(env, body) {
   console.log(`Weak spots are listed in ${issue.html_url}`);
 }
 
-async function nightly(config, goal, seconds, env) {
+async function nightly(tool, seconds, env) {
+  const { goal } = tool;
   const heading = ["## Nightly mutation tests", ""];
   const tree = git(
     "rev-parse",
@@ -274,14 +187,13 @@ async function nightly(config, goal, seconds, env) {
   }
   // A finished round starts over once the code changes, because changed tests can weaken unchanged code.
   if (state.tree) state = { tree: null, results: {} };
-  const { plan, results, finished } = test(
-    limited(config),
-    { done: Object.keys(state.results) },
+  const { plan, results, finished } = tool.nightly(
+    Object.keys(state.results),
     seconds,
   );
   if (!plan)
     throw new Error(
-      `Stryker did not get ready within ${env.MINUTES} minutes, so nothing was tested.`,
+      `The tests did not get ready within ${env.MINUTES} minutes, so nothing was tested.`,
     );
   state = advance(state, plan, results, finished, tree);
   mkdirSync(dirname(env.STATE), { recursive: true });
@@ -304,17 +216,18 @@ async function nightly(config, goal, seconds, env) {
 }
 
 export async function main(env) {
-  const { MODE, CONFIG, MINUTES } = env;
-  const seconds = secondsFrom(MINUTES);
-  const config = await readConfig(CONFIG);
-  if (!config.mutate?.length)
+  const { MODE, TOOL, MINUTES } = env;
+  if (MODE !== "changed" && MODE !== "nightly")
+    throw new Error(`mode must be changed or nightly, not "${MODE}".`);
+  if (!Object.hasOwn(TOOLS, TOOL))
     throw new Error(
-      `${CONFIG} has no "mutate" list, so there is nothing to choose from.`,
+      `tool must be one of ${Object.keys(TOOLS).join(", ")}, not "${TOOL}".`,
     );
-  const goal = config.thresholds?.break ?? null;
-  if (MODE === "changed") return changed(config, goal, seconds, env);
-  if (MODE === "nightly") return nightly(config, goal, seconds, env);
-  throw new Error(`mode must be changed or nightly, not "${MODE}".`);
+  const seconds = secondsFrom(MINUTES);
+  const tool = await TOOLS[TOOL](env);
+  return MODE === "changed"
+    ? changed(tool, seconds, env)
+    : nightly(tool, seconds, env);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

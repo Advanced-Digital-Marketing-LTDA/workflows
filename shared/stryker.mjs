@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { readEvents } from "./live-results.mjs";
 
 const STRYKER = "node_modules/@stryker-mutator/core/bin/stryker.js";
-const TIMEOUT = "/usr/bin/timeout";
+export const TIMEOUT = "/usr/bin/timeout";
 const REPORTER = fileURLToPath(new URL("./live-results.mjs", import.meta.url));
 
 /** Stryker reads file names as globs, so brackets, as in SvelteKit's [id] folders, are matched literally. */

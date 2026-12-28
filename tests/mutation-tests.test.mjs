@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,12 +14,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { score } from "../mutation-tests/mutation-tests.mjs";
 import {
   changedLines,
   isMutated,
   patternsFor,
-  score,
-} from "../mutation-tests/mutation-tests.mjs";
+} from "../mutation-tests/with-stryker.mjs";
 import {
   choose,
   onLines,
@@ -261,6 +262,7 @@ async function run({ cwd }, env = {}) {
     env: {
       PATH: process.env.PATH,
       MODE: "changed",
+      TOOL: "stryker",
       BASE: "main",
       CONFIG: "stryker.config.mjs",
       MINUTES: "5",
@@ -391,6 +393,11 @@ test("the command refuses bad settings", async (t) => {
   repo.save({ "empty.mjs": "export default {};" });
   for (const env of [
     { MODE: "all" },
+    { TOOL: "other" },
+    { TOOL: "toString" },
+    { TOOL: "cargo-mutants" },
+    { TOOL: "cargo-mutants", PACKAGE: "x", GOAL: "0" },
+    { TOOL: "cargo-mutants", PACKAGE: "x", GOAL: "80", BASE: "" },
     { MINUTES: "0" },
     { MINUTES: "" },
     { BASE: "" },
@@ -489,4 +496,73 @@ test("below the goal, a night opens one issue and later updates it", async (t) =
     one.sent.map(({ method, url }) => [method, url]),
     [["PATCH", "/repos/o/r/issues/4"]],
   );
+});
+
+/** Stands in for cargo-mutants: lists four mutants, records its arguments and tests the ones it was not told to skip. */
+const CARGO = `#!/usr/bin/env node
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+const names = [2, 3, 4, 5].map((line) => "src/a.rs:" + line + ":1: replace + with -");
+if (args.includes("--list")) {
+  if (!existsSync("nothing")) console.log(JSON.stringify(names.map((name, index) => ({ name, file: "src/a.rs", span: { start: { line: index + 2 } } }))));
+  process.exit();
+}
+writeFileSync("given.json", JSON.stringify(args));
+if (existsSync("fail")) process.exit(4);
+const out = args[args.indexOf("--output") + 1] + "/mutants.out/";
+const skipped = readFileSync(out + "caught.txt", "utf8").split("\\n");
+writeFileSync(out + "caught.txt", "");
+const left = names.filter((name) => !skipped.includes(name));
+for (const name of left.slice(0, Number(readFileSync("some", "utf8"))))
+  appendFileSync(out + (name.includes("a.rs:5") ? "missed.txt" : "caught.txt"), name + "\\n");
+if (existsSync("hang")) setTimeout(() => {}, 60_000);
+else process.exit(left.some((name) => name.includes("a.rs:5")) ? 2 : 0);
+`;
+function rust(t, some) {
+  const repo = repository(t);
+  repo.save({ "bin/cargo": CARGO, "src/a.rs": "one\n", some });
+  chmodSync(join(repo.cwd, "bin/cargo"), 0o755);
+  const env = {
+    TOOL: "cargo-mutants",
+    PACKAGE: "x",
+    GOAL: "80",
+    PATH: `${join(repo.cwd, "bin")}:${dirname(process.execPath)}:${process.env.PATH}`,
+  };
+  return { repo, env };
+}
+
+test("Rust: a pull request below the goal fails and lists the survivor", async (t) => {
+  const { repo, env } = rust(t, "4");
+  const result = await run(repo, env);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.summary, /Score: 75%/u);
+  assert.match(result.summary, /`src\/a\.rs:5` replace \+ with -/u);
+  assert.ok(result.given.includes("--in-diff"));
+});
+
+test("Rust: a stopped run is scored, and one with nothing to mutate or a failure is not", async (t) => {
+  const { repo, env } = rust(t, "2");
+  repo.save({ hang: "" });
+  const stopped = await run(repo, { ...env, MINUTES: "0.02" });
+  assert.equal(stopped.status, 0, stopped.output);
+  assert.match(stopped.summary, /Tested 2 of 4 mutants/u);
+  repo.save({ fail: "" });
+  assert.match((await run(repo, env)).output, /failed with status 4/u);
+  repo.save({ nothing: "" });
+  const none = await run(repo, env);
+  assert.equal(none.status, 0, none.output);
+  assert.equal(none.given, null);
+});
+
+test("Rust: a night takes up where the last one stopped", async (t) => {
+  const { repo, env } = rust(t, "3");
+  const { env: nightly, sent } = await issues(t, []);
+  repo.save({ hang: "" });
+  const first = await run(repo, { ...env, ...nightly, MINUTES: "0.02" });
+  assert.match(first.summary, /3 mutants tonight, and 3 of 4/u, first.output);
+  rmSync(join(repo.cwd, "hang"));
+  const second = await run(repo, { ...env, ...nightly });
+  assert.match(second.summary, /1 mutant tonight, and 4 of 4/u);
+  assert.match(second.summary, /Score so far: 75%/u);
+  assert.equal(sent.length, 1);
 });
