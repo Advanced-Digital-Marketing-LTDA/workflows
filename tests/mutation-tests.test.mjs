@@ -191,11 +191,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const config = JSON.parse(readFileSync(process.argv[3], "utf8"));
 const wish = JSON.parse(readFileSync(process.env.SAMPLE_WISH, "utf8"));
 writeFileSync("given.json", JSON.stringify({ config, wish }));
-if (existsSync("fail")) process.exit(1);
-if (!existsSync("run.json")) process.exit();
-const { sample, report } = JSON.parse(readFileSync("run.json", "utf8"));
-writeFileSync(process.env.SAMPLE_RESULT, JSON.stringify(sample));
-writeFileSync(config.jsonReporter.fileName, JSON.stringify(report));
+if (existsSync("fail")) throw new Error("Stryker fails");
+if (existsSync("run.json")) {
+  const { sample, report } = JSON.parse(readFileSync("run.json", "utf8"));
+  writeFileSync(process.env.SAMPLE_RESULT, JSON.stringify(sample));
+  writeFileSync(config.jsonReporter.fileName, JSON.stringify(report));
+}
 `;
 const CONFIG =
   'export default { mutate: ["src/**/*.ts"], incremental: true, thresholds: { break: 80 } };';
@@ -383,7 +384,10 @@ test("the command fails when Stryker fails or writes no report", async (t) => {
 
 test("the command refuses bad settings", async (t) => {
   const repo = repository(t);
-  repo.save({ "empty.mjs": "export default {};" });
+  repo.save({
+    "empty.mjs": "export default {};",
+    "ranges.mjs": 'export default { mutate: ["src/x.ts:1-9"] };',
+  });
   for (const env of [
     { MODE: "all" },
     { TOOL: "other" },
@@ -395,6 +399,7 @@ test("the command refuses bad settings", async (t) => {
     { BASE: "" },
     { BASE: "missing" },
     { CONFIG: "empty.mjs" },
+    { CONFIG: "ranges.mjs" },
   ]) {
     const result = await run(repo, env);
     assert.notEqual(result.status, 0, JSON.stringify(env));

@@ -1,4 +1,5 @@
-// Set by with-pitest.mjs: which classes to mutate, and a report instead of the build's own threshold.
+// Used by with-pitest.mjs, which picks the classes and judges the report against the action's goal itself, so the build's
+// own threshold is off here. A changed file can hold nothing to mutate, and a night without a mutant fails in the action.
 gradle.projectsEvaluated {
     allprojects { project ->
         project.plugins.withId("info.solidsoft.pitest") {

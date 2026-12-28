@@ -60,6 +60,11 @@ export async function withStryker(env) {
     throw new Error(
       `${env.CONFIG} has no "mutate" list, so there is nothing to choose from.`,
     );
+  const ranged = config.mutate.find((pattern) => /:\d/u.test(pattern));
+  if (ranged)
+    throw new Error(
+      `"mutate" in ${env.CONFIG} has the line range ${ranged}; name whole files.`,
+    );
   return {
     goal: config.thresholds?.break ?? null,
     changed(milliseconds) {

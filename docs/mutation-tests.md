@@ -28,8 +28,8 @@ In a pull request job that has already installed the packages and started any se
 
 When the whole suite takes minutes, set `tests` to the glob of the unit test files. Then only the tests that import a
 changed file run or, when none does, those that import it through the fewest other files. Changed tests that reach the
-file always run. A fault that only a more distant test detects counts as not detected, and changed code that no test
-reaches fails.
+file always run. A fault that only a more distant test detects counts as not detected. When no test
+reaches any of the changed files, the step fails.
 
 ## Every night
 
@@ -72,7 +72,7 @@ on changed lines count, and all of them are tested. The threshold in the build a
 | `mode` | `changed` | `changed` or `nightly` |
 | `base` | none | For `changed`: commit SHA or remote branch to compare with |
 | `tool` | `stryker` | `stryker` or `pitest` |
-| `config` | `stryker.config.mjs` | For `stryker`: the repository's config, `.mjs`, `.js` or `.json`. It needs a `mutate` list |
+| `config` | `stryker.config.mjs` | For `stryker`: the repository's config, `.mjs`, `.js` or `.json`. It needs a `mutate` list of whole files |
 | `tests` | none | For `changed` with `stryker`: glob of the unit test files, to run only the closest ones |
 | `package` | none | For `pitest`: the Gradle module |
 | `goal` | none | For `pitest`: the lowest score that passes, in percent |
