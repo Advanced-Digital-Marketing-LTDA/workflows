@@ -3,7 +3,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { matchesGlob, posix } from "node:path";
 import { pathToFileURL } from "node:url";
-import { changesSince } from "../shared/changes.mjs";
+import { changesSince, head } from "../shared/changes.mjs";
 import { importedFiles } from "../shared/imports.mjs";
 import {
   literal,
@@ -237,6 +237,7 @@ function judge(changes, planned, config, milliseconds) {
   const first = verify(
     runStryker(narrowed(config, all, patterns), {
       deadline: deadline - milliseconds / 2,
+      seed: head(),
     }).report,
     changes,
   );
@@ -255,6 +256,7 @@ function judge(changes, planned, config, milliseconds) {
   const { report, chosen, total } = withOnly(unproven, () =>
     runStryker(narrowed(config, files, importedBy(files).map(literal)), {
       deadline,
+      seed: head(),
     }),
   );
   const second = verify(

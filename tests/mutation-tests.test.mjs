@@ -26,6 +26,7 @@ import {
   choose,
   fitting,
   onLines,
+  seeded,
   shuffle,
   workers,
 } from "../shared/sampler.mjs";
@@ -35,10 +36,18 @@ const script = fileURLToPath(
 );
 
 /** A repeatable stream of numbers from 0 up to 1. */
-function numbers(seed = 7) {
-  let state = seed;
-  return () => (state = (state * 48271) % 2147483647) / 2147483647;
-}
+const numbers = () => seeded("7");
+
+test("a seed gives the same numbers each time, spread evenly from 0 to 1", () => {
+  const draw = (seed) => Array.from({ length: 4000 }, seeded(seed));
+  const drawn = draw("ab12cd34ef");
+  assert.deepEqual(draw("ab12cd34ef"), drawn);
+  assert.notDeepEqual(draw("ab12cd35ef"), drawn);
+  for (let tenth = 0; tenth < 10; tenth += 1) {
+    const inside = drawn.filter((value) => Math.floor(value * 10) === tenth);
+    assert.ok(inside.length > 300 && inside.length < 500);
+  }
+});
 
 test("only added and changed lines count as new code", () => {
   const diff = [
@@ -318,7 +327,8 @@ test("a pull request below the goal fails and lists what was missed", async (t) 
   assert.match(result.summary, /`src\/x\.ts:2` StringLiteral/u);
   assert.deepEqual(result.given.config.mutate, ["src/x.ts:2-2"]);
   assert.equal(result.given.config.incremental, false);
-  const { lines, deadline } = result.given.wish;
+  const { lines, deadline, seed } = result.given.wish;
+  assert.match(seed, /^[0-9a-f]{40}$/u);
   assert.deepEqual(lines, { "src/x.ts": [{ first: 2, last: 2 }] });
   assert.ok(Math.abs(deadline - Date.now() - 300_000) < 10_000);
 });

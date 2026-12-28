@@ -1,8 +1,8 @@
 // Mutation tests of TypeScript and JavaScript with the repository's own StrykerJS.
 import { matchesGlob } from "node:path";
-import { changedLines, changesSince } from "../shared/changes.mjs";
+import { changedLines, changesSince, head } from "../shared/changes.mjs";
 import { closestTests } from "../shared/imports.mjs";
-import { shuffle } from "../shared/sampler.mjs";
+import { seeded, shuffle } from "../shared/sampler.mjs";
 import { literal, readConfig, runStryker } from "../shared/stryker.mjs";
 import { code } from "./text.mjs";
 
@@ -64,6 +64,8 @@ export function fewFiles(testsOf, random) {
  */
 function testClosest(config, lines, milliseconds, { BASE, TESTS }) {
   const start = Date.now();
+  const seed = head();
+  const random = seeded(seed);
   const changedTests = changesSince(
     BASE,
     (path) => matchesGlob(path, TESTS),
@@ -77,7 +79,7 @@ function testClosest(config, lines, milliseconds, { BASE, TESTS }) {
     left.size > 0 &&
     (tested.total === 0 || Date.now() - start < milliseconds / 2)
   ) {
-    const { files, tests } = fewFiles(left);
+    const { files, tests } = fewFiles(left, random);
     // What no test reaches comes last. Any test shows Stryker that nothing covers it.
     if (tests.length > 0) testFiles = tests;
     if (testFiles.length === 0)
@@ -93,7 +95,7 @@ function testClosest(config, lines, milliseconds, { BASE, TESTS }) {
         mutate: patternsFor(some),
         testFiles: testFiles.map(literal),
       },
-      { lines: some, deadline: start + milliseconds },
+      { lines: some, deadline: start + milliseconds, seed },
     );
     tested.results.push(...results);
     tested.chosen += chosen;
@@ -130,7 +132,7 @@ export async function withStryker(env) {
       if (env.TESTS) return testClosest(config, lines, milliseconds, env);
       return test(
         { ...config, mutate: patternsFor(lines) },
-        { lines, deadline },
+        { lines, deadline, seed: head() },
       );
     },
     nightly: (share) => test(config, { share }),

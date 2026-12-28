@@ -15,6 +15,18 @@ export const onLines = ({ start, end }, ranges) =>
     ({ first, last }) => start.line + 1 >= first && end.line + 1 <= last,
   );
 
+/** Random numbers from 0 to 1 that are the same for the same seed, a hexadecimal text such as a commit SHA. */
+export function seeded(seed) {
+  let state = parseInt(seed.slice(0, 8), 16);
+  return () => {
+    // The mulberry32 generator.
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /** Puts a list in random order, in place. */
 export function shuffle(list, random = Math.random) {
   for (let at = list.length - 1; at > 0; at -= 1) {
@@ -66,7 +78,7 @@ export function choose(plans, { lines, share, budget }, random) {
 
 function create({ concurrency }) {
   const { SAMPLE_WISH, SAMPLE_RESULT } = process.env;
-  const { lines, share, deadline } = JSON.parse(
+  const { lines, share, deadline, seed } = JSON.parse(
     readFileSync(SAMPLE_WISH, "utf8"),
   );
   return {
@@ -81,7 +93,11 @@ function create({ concurrency }) {
       }));
       const budget =
         (deadline - Date.now()) * workers(concurrency, availableParallelism());
-      const { chosen, total } = choose(local, { lines, share, budget });
+      const { chosen, total } = choose(
+        local,
+        { lines, share, budget },
+        seed && seeded(seed),
+      );
       // Stryker runs this same list after the event, so changing it in place changes the run.
       mutantPlans.splice(
         0,

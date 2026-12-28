@@ -28,7 +28,7 @@ export function millisecondsFrom(minutes) {
 /**
  * Runs Stryker to its end.
  * @param wish what shared/sampler.mjs keeps: mutants on these `lines`, and a `share` of them or as many as should be done
- * by the `deadline`
+ * by the `deadline`, the same ones for the same `seed`
  * @returns Stryker's report, and how many mutants were `chosen` of the `total`
  */
 export function runStryker(config, wish) {

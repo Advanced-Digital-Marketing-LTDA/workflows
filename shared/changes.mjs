@@ -14,6 +14,9 @@ export function git(...args) {
   return run.stdout;
 }
 
+/** The checked-out commit, which seeds samples so that running a job again tests the same. */
+export const head = () => git("rev-parse", "HEAD").trim();
+
 /** The lines a zero-context diff adds or changes. Lines that were only deleted leave no new code. */
 export function changedLines(diff) {
   return [...diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gmu)]
