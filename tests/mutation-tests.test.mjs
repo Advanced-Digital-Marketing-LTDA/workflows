@@ -340,6 +340,43 @@ test("Stryker does not start when no mutated file changed", async (t) => {
   assert.equal(result.given, null);
 });
 
+test("with a test glob, only the closest tests and the changed ones run", async (t) => {
+  const from = (path) => `import { x } from "${path}";\n`;
+  const repo = repository(t);
+  repo.commit({
+    "src/[id]/route.ts": from("../x.js"),
+    "src/far.ts": from("$lib/unrelated"),
+    "src/x.test.ts": from("./x"),
+    "src/[id]/route.test.ts": from("./route"),
+    "src/other.test.ts": from("./far"),
+  });
+  repo.save({ "events.jsonl": saw({ Killed: 1 }) });
+  const files = async (base) => {
+    const env = { TESTS: "src/**/*.test.ts", BASE: base };
+    const { status, output, given } = await run(repo, env);
+    assert.equal(status, 0, output);
+    return given.config.testFiles;
+  };
+  repo.commit({ "src/x.ts": "one\nTHREE\n" });
+  assert.deepEqual(await files("HEAD~1"), ["src/x.test.ts"]);
+  // A distant test runs once it changes itself.
+  const changed = `${from("./route")}new\n`;
+  repo.commit({ "src/x.ts": "five\n", "src/[id]/route.test.ts": changed });
+  assert.deepEqual(await files("HEAD~1"), [
+    "src/[[]id[]]/route.test.ts",
+    "src/x.test.ts",
+  ]);
+  repo.commit({ "src/x.test.ts": "", "src/x.ts": "one\nFOUR\n" });
+  assert.deepEqual(await files("HEAD~1"), ["src/[[]id[]]/route.test.ts"]);
+});
+
+test("with a test glob, changed code that no test reaches fails", async (t) => {
+  const result = await run(repository(t), { TESTS: "src/**/*.test.ts" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /No test matching .* reaches src\/x\.ts/u);
+  assert.equal(result.given, null);
+});
+
 test("the command fails when Stryker fails or gives no plan", async (t) => {
   const repo = repository(t);
   assert.match((await run(repo)).output, /ended without a plan/u);

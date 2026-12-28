@@ -25,6 +25,11 @@ In a pull request job that has already installed the packages and started any se
     base: origin/${{ github.base_ref }}
 ```
 
+Stryker first runs the tests once without faults, which counts towards the limit. When the whole suite takes minutes, set
+`tests` to the glob of the unit test files. Then only the tests that import a changed file run or, when none does, those
+that import it through the fewest other files. Changed tests that reach the file always run. A fault that only a more
+distant test detects counts as not detected, and changed code that no test reaches fails.
+
 ## Every night
 
 Each night tests mutants that no earlier night in the same round has tested, so a round covers all the code without
@@ -58,6 +63,7 @@ permissions:
 | `mode` | `changed` | `changed` or `nightly` |
 | `base` | none | For `changed`: commit SHA or remote branch to compare with |
 | `config` | `stryker.config.mjs` | The repository's Stryker config, `.mjs`, `.js` or `.json`. It needs a `mutate` list |
+| `tests` | none | For `changed`: glob of the unit test files, to run only the tests closest to the changed code |
 | `working-directory` | `.` | Folder with the `package.json` that installs Stryker |
 | `minutes` | `5` | Longest time to test |
 

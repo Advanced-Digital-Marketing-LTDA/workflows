@@ -5,13 +5,13 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, matchesGlob, posix, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { changesSince } from "../shared/changes.mjs";
+import { importedFiles } from "../shared/imports.mjs";
 import {
   literal,
   readConfig,
@@ -149,33 +149,6 @@ export function verify(report, changes, open) {
     }
   }
   return { useless, unchecked, verified };
-}
-
-const EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx"];
-const isFile = (path) => existsSync(path) && statSync(path).isFile();
-
-/**
- * The project files a test imports by a relative path, or through SvelteKit's $lib or #lib. A .js import also finds the
- * .ts file it stands for.
- */
-export function importedFiles(test, source) {
-  const found = new Set();
-  for (const [, name] of source.matchAll(
-    /(?:\bfrom|\bimport|\bimport\s*\()\s*["']((?:\.{1,2}|[$#]lib)\/[^"'?]+)["']/gu,
-  )) {
-    const path = name.startsWith(".")
-      ? posix.join(posix.dirname(test), name)
-      : posix.join("src", name.slice(1));
-    const stem = path.replace(/\.[cm]?jsx?$/u, "");
-    const file = [
-      path,
-      ...EXTENSIONS.map((extension) => stem + extension),
-      ...EXTENSIONS.map((extension) => `${path}/index${extension}`),
-    ].find(isFile);
-    if (file && /\.[cm]?[jt]sx?$/u.test(file) && !file.startsWith("../"))
-      found.add(file);
-  }
-  return [...found];
 }
 
 /** The changed tests that import project code, each with the files it imports. */

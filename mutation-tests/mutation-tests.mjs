@@ -10,6 +10,7 @@ import {
 import { dirname, matchesGlob } from "node:path";
 import { pathToFileURL } from "node:url";
 import { changesSince, git } from "../shared/changes.mjs";
+import { closestTests } from "../shared/imports.mjs";
 import {
   literal,
   readConfig,
@@ -122,6 +123,21 @@ function say(lines, summaryFile) {
   if (summaryFile) appendFileSync(summaryFile, text);
 }
 
+/** The tests to run when the whole suite takes too long. */
+function testsFor(lines, { BASE, TESTS }) {
+  const changedTests = changesSince(
+    BASE,
+    (path) => matchesGlob(path, TESTS),
+    changedLines,
+  );
+  const files = Object.keys(lines);
+  const tests = closestTests(files, TESTS, changedTests);
+  if (tests.length === 0)
+    throw new Error(`No test matching ${TESTS} reaches ${files.join(", ")}.`);
+  console.log(`Running ${tests.length} test file(s):\n${tests.join("\n")}`);
+  return tests.map(literal);
+}
+
 function changed(config, goal, seconds, env) {
   const lines = Object.fromEntries(
     changesSince(
@@ -138,7 +154,10 @@ function changed(config, goal, seconds, env) {
     return 0;
   }
   const { plan, results, finished } = test(
-    limited(config, patternsFor(lines)),
+    {
+      ...limited(config, patternsFor(lines)),
+      ...(env.TESTS && { testFiles: testsFor(lines, env) }),
+    },
     { lines },
     seconds,
   );
