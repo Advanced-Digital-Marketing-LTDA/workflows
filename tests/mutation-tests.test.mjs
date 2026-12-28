@@ -70,6 +70,11 @@ test("a later mutate pattern overrules an earlier one", () => {
     included.map((file) => isMutated(file, patterns)),
     [true, false, true, false],
   );
+  const dotted = patterns.map((pattern) => pattern.replace("src", "./src"));
+  assert.deepEqual(
+    included.map((file) => isMutated(file, dotted)),
+    [true, false, true, false],
+  );
 });
 
 test("line ranges go to Stryker, and a bracketed file goes whole", () => {

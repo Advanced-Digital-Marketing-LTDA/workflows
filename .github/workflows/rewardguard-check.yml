@@ -8,8 +8,7 @@ on:
 
 concurrency:
   group: rewardguard-caller-${{ github.event.pull_request.number || github.ref }}
-  # A new title or description must not stop the adversarial review, which runs only for new commits.
-  cancel-in-progress: ${{ github.event.action != 'edited' }}
+  cancel-in-progress: true
 
 jobs:
   rewardguard:
@@ -28,7 +27,7 @@ jobs:
   # Last, because it takes the longest.
   adversarial-review:
     needs: rewardguard
-    if: github.event_name == 'pull_request' && github.event.action != 'edited'
+    if: github.event_name == 'pull_request'
     permissions:
       contents: read
     # Langlo PR 204; tools-ref must be the same commit

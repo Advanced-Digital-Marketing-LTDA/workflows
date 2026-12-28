@@ -8,7 +8,8 @@ import { code } from "./text.mjs";
 
 /** Whether the repository's own `mutate` list includes a file. As in Stryker, a later pattern overrules an earlier one. */
 export function isMutated(file, patterns) {
-  return patterns.reduce((included, pattern) => {
+  return patterns.reduce((included, given) => {
+    const pattern = given.replace(/^(!?)\.\//u, "$1");
     const negated = pattern.startsWith("!");
     return matchesGlob(file, negated ? pattern.slice(1) : pattern)
       ? !negated
