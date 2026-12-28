@@ -411,12 +411,13 @@ test("the command refuses bad settings", async (t) => {
 });
 
 /** Stands in for GitHub's issues, and records what it was sent. */
-async function issues(t, open) {
+async function issues(t, open, working = () => true) {
   const sent = [];
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const part of request) body += part;
     const { method, url } = request;
+    if (!working()) response.statusCode = 503;
     if (method !== "GET") sent.push({ method, url, ...JSON.parse(body) });
     response.end(JSON.stringify(method === "GET" ? open : { html_url: "x" }));
   });
@@ -429,6 +430,7 @@ async function issues(t, open) {
       MODE: "nightly",
       GITHUB_API_URL: url,
       GITHUB_REPOSITORY: "o/r",
+      SCOPE: "server/a.mjs",
       TOKEN: "t",
     },
   };
@@ -445,7 +447,10 @@ test("a night takes up where the last one stopped, and rests once all is tested"
   const first = await run(repo, { ...env, MINUTES: "0.02" });
   assert.equal(first.status, 0, first.output);
   assert.deepEqual(first.given.options.done, []);
-  assert.equal(readFileSync(join(repo.cwd, "output"), "utf8"), "saved=true\n");
+  assert.match(
+    readFileSync(join(repo.cwd, "output"), "utf8"),
+    /^(?:saved=true\n)+$/u,
+  );
 
   rmSync(join(repo.cwd, "hang"));
   const rest = saw({ Killed: 4 }).split("\n");
@@ -478,7 +483,7 @@ test("results of code that is gone are dropped", async (t) => {
 
 test("below the goal, a night opens one issue and later updates it", async (t) => {
   const weak = saw({ Killed: 1, Survived: 1 });
-  const title = "Mutation tests: weak spots in existing code";
+  const title = "Mutation tests: weak spots (server/a.mjs)";
   const none = await issues(t, [{ number: 3, title, pull_request: {} }]);
   const repo = repository(t);
   repo.save({ "events.jsonl": weak });
@@ -565,4 +570,18 @@ test("Rust: a night takes up where the last one stopped", async (t) => {
   assert.match(second.summary, /1 mutant tonight, and 4 of 4/u);
   assert.match(second.summary, /Score so far: 75%/u);
   assert.equal(sent.length, 1);
+});
+
+test("a night whose report failed is followed by one that reports", async (t) => {
+  let working = false;
+  const { env, sent } = await issues(t, [], () => working);
+  const repo = repository(t);
+  repo.save({ "events.jsonl": saw({ Survived: 1 }) });
+  const failed = await run(repo, env);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.output, /GitHub answered 503/u);
+  working = true;
+  assert.equal((await run(repo, env)).status, 0);
+  assert.equal(sent.length, 1);
+  assert.equal((await run(repo, env)).given, null);
 });

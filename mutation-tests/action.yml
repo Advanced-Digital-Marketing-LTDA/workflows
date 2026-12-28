@@ -54,6 +54,7 @@ runs:
         TESTS: ${{ inputs.tests }}
         CONFIG: ${{ inputs.config }}
         MINUTES: ${{ inputs.minutes }}
+        SCOPE: ${{ inputs.working-directory == '.' && '' || format('{0}/', inputs.working-directory) }}${{ inputs.package || inputs.config }}
         STATE: ${{ runner.temp }}/mutation-tests/${{ inputs.working-directory }}/${{ inputs.package || inputs.config }}.state.json
         TOKEN: ${{ inputs.mode == 'nightly' && github.token || '' }}
         SCRIPT: ${{ github.action_path }}/mutation-tests.mjs

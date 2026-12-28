@@ -16,7 +16,6 @@ import { withCargo } from "./with-cargo.mjs";
 import { withStryker } from "./with-stryker.mjs";
 
 const TOOLS = { stryker: withStryker, "cargo-mutants": withCargo };
-const TITLE = "Mutation tests: weak spots in existing code";
 const LISTED = 50;
 const DETECTED = new Set(["Killed", "Timeout"]);
 const MISSED = new Set(["Survived", "NoCoverage"]);
@@ -112,7 +111,7 @@ function changed(tool, seconds, env) {
 }
 
 /** Keeps what is known of the mutants still in the code, and adds the new results. */
-export function advance(state, plan, results, finished, tree) {
+function advance(state, plan, results) {
   const known = { ...state.results };
   for (const { key, status, file, line, change } of results)
     known[key] = MISSED.has(status)
@@ -120,7 +119,7 @@ export function advance(state, plan, results, finished, tree) {
       : { status };
   const current = new Set(plan.keys);
   return {
-    tree: finished ? tree : null,
+    tree: null,
     results: Object.fromEntries(
       Object.entries(known).filter(([key]) => current.has(key)),
     ),
@@ -131,6 +130,12 @@ const readState = (file) =>
   existsSync(file)
     ? JSON.parse(readFileSync(file, "utf8"))
     : { tree: null, results: {} };
+
+function save(state, env) {
+  mkdirSync(dirname(env.STATE), { recursive: true });
+  writeFileSync(env.STATE, JSON.stringify(state));
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "saved=true\n");
+}
 
 async function github(env, method, path, body) {
   const response = await fetch(
@@ -153,17 +158,18 @@ async function github(env, method, path, body) {
 
 /** Opens the one issue that lists the weak spots, or brings it up to date. */
 export async function report(env, body) {
+  const wanted = `Mutation tests: weak spots (${env.SCOPE})`;
   const open = await github(
     env,
     "GET",
     "issues?state=open&creator=github-actions%5Bbot%5D&per_page=100",
   );
   const found = open.find(
-    ({ title, pull_request }) => title === TITLE && !pull_request,
+    ({ title, pull_request }) => title === wanted && !pull_request,
   );
   const issue = found
     ? await github(env, "PATCH", `issues/${found.number}`, { body })
-    : await github(env, "POST", "issues", { title: TITLE, body });
+    : await github(env, "POST", "issues", { title: wanted, body });
   console.log(`Weak spots are listed in ${issue.html_url}`);
 }
 
@@ -195,10 +201,8 @@ async function nightly(tool, seconds, env) {
     throw new Error(
       `The tests did not get ready within ${env.MINUTES} minutes, so nothing was tested.`,
     );
-  state = advance(state, plan, results, finished, tree);
-  mkdirSync(dirname(env.STATE), { recursive: true });
-  writeFileSync(env.STATE, JSON.stringify(state));
-  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "saved=true\n");
+  state = advance(state, plan, results);
+  save(state, env);
   const known = Object.values(state.results);
   const total = plan.covered + plan.uncovered;
   const result = score(plan, known, finished);
@@ -212,6 +216,8 @@ async function nightly(tool, seconds, env) {
   say([...heading, ...lines], env.GITHUB_STEP_SUMMARY);
   if (goal !== null && result !== undefined && result < goal)
     await report(env, lines.join("\n"));
+  // Only now, so that a night whose report failed is followed by one that reports again.
+  if (finished) save({ ...state, tree }, env);
   return 0;
 }
 

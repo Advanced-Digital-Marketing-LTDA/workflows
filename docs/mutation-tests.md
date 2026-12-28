@@ -39,7 +39,7 @@ repeats. The results so far are kept in the Actions cache.
 - Changing a file puts its mutants back in the round. A change elsewhere, such as to a test, counts from the next round.
 - Once a round is complete, nights are skipped until the code changes, and then a new round starts.
 - GitHub removes a cache after 7 days without use. A round then starts over.
-- The issue is titled "Mutation tests: weak spots in existing code" and lists up to 50 undetected mutants.
+- The issue is titled "Mutation tests: weak spots" with the config or package, and lists up to 50 undetected mutants.
 
 ```yaml
 on:
