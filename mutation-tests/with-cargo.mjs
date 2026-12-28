@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../shared/changes.mjs";
-import { TIMEOUT } from "../shared/stryker.mjs";
+import { TIMEOUT, wasStopped } from "../shared/limit.mjs";
 
 /** cargo-mutants adds a line to one of these files as each mutant ends. */
 const FILES = {
@@ -22,8 +22,6 @@ const FILES = {
 };
 /** 2 means that some mutants survived, and 3 that some ran out of time. The score judges both. */
 const TESTED = new Set([0, 2, 3]);
-/** 124 is a stop at the limit, and 137 one that needed force. */
-const STOPPED = new Set([124, 137]);
 
 function cargo(args, options) {
   const run = spawnSync("cargo", ["mutants", ...args], options);
@@ -76,7 +74,7 @@ function test(args, mutants, done, seconds) {
     join(output, "caught.txt"),
     names.map((name) => `${name}\n`).join(""),
   );
-  let status = 0;
+  let finished = true;
   if (names.length < mutants.size) {
     const run = spawnSync(
       TIMEOUT,
@@ -95,10 +93,10 @@ function test(args, mutants, done, seconds) {
       { stdio: "inherit" },
     );
     if (run.error) throw run.error;
-    status = run.status;
-    if (!TESTED.has(status) && !STOPPED.has(status))
+    finished = !wasStopped(run);
+    if (finished && !TESTED.has(run.status))
       throw new Error(
-        `cargo mutants failed with ${run.signal ?? `status ${status}`}.`,
+        `cargo mutants failed with ${run.signal ?? `status ${run.status}`}.`,
       );
   }
   const results = Object.entries(FILES).flatMap(([name, outcome]) => {
@@ -117,15 +115,12 @@ function test(args, mutants, done, seconds) {
       keys: [...mutants.values()].map(({ key }) => key),
     },
     results,
-    finished: !STOPPED.has(status),
+    finished,
   };
 }
 
 /** @returns the goal, and what runs the tests in each mode. */
 export function withCargo({ BASE, PACKAGE, GOAL }) {
-  if (!PACKAGE) throw new Error("package is empty; pass the package to test.");
-  if (!(Number(GOAL) > 0 && Number(GOAL) <= 100))
-    throw new Error(`goal must be a number up to 100, not "${GOAL}".`);
   const everything = ["--package", PACKAGE, "--jobs", "2"];
   return {
     goal: Number(GOAL),

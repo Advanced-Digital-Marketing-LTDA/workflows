@@ -1,19 +1,9 @@
 // Mutation tests of TypeScript and JavaScript with the repository's own StrykerJS.
 import { matchesGlob } from "node:path";
-import { changesSince } from "../shared/changes.mjs";
+import { changedLines, changesSince } from "../shared/changes.mjs";
 import { closestTests } from "../shared/imports.mjs";
 import { literal, readConfig, runStryker } from "../shared/stryker.mjs";
 import { code } from "./text.mjs";
-
-/** The lines a zero-context diff adds or changes. Lines that were only deleted leave no new code. */
-export function changedLines(diff) {
-  return [...diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gmu)]
-    .map(([, start, count]) => ({
-      first: Number(start),
-      last: Number(start) + Number(count ?? 1) - 1,
-    }))
-    .filter(({ first, last }) => last >= first);
-}
 
 /** Whether the repository's own `mutate` list includes a file. As in Stryker, a later pattern overrules an earlier one. */
 export function isMutated(file, patterns) {

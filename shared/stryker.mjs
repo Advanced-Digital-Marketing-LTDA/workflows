@@ -4,10 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { TIMEOUT, wasStopped } from "./limit.mjs";
 import { readEvents } from "./live-results.mjs";
 
 const STRYKER = "node_modules/@stryker-mutator/core/bin/stryker.js";
-export const TIMEOUT = "/usr/bin/timeout";
 const REPORTER = fileURLToPath(new URL("./live-results.mjs", import.meta.url));
 
 /** Stryker reads file names as globs, so brackets, as in SvelteKit's [id] folders, are matched literally. */
@@ -72,8 +72,7 @@ export function runStryker(config, seconds, options = {}) {
     },
   );
   if (run.error) throw run.error;
-  // 124 is a stop at the limit, and 137 one that needed force.
-  const finished = run.status !== 124 && run.status !== 137;
+  const finished = !wasStopped(run);
   if (finished && run.status !== 0)
     throw new Error(
       `Stryker failed with ${run.signal ?? `status ${run.status}`}.`,

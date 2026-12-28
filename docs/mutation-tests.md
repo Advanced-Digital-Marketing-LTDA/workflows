@@ -1,7 +1,7 @@
 # Mutation tests
 
 This action runs mutation tests for a limited time and scores what it got through. It uses the repository's own StrykerJS,
-or [cargo-mutants](https://mutants.rs) for Rust. It installs nothing and calls no model. It has two modes.
+[cargo-mutants](https://mutants.rs) for Rust, or the build's own Pitest plugin for Kotlin. It installs nothing and calls no model. It has two modes.
 
 | Mode | Runs on | Mutates | Below the goal |
 |---|---|---|---|
@@ -9,7 +9,7 @@ or [cargo-mutants](https://mutants.rs) for Rust. It installs nothing and calls n
 | `nightly` | A schedule on `main` | The next part of all the code | Opens or updates one issue |
 
 The goal is `thresholds.break` in the Stryker config. Without one, the score is only reported. For
-Rust, it is the `goal` input.
+Rust and Kotlin, it is the `goal` input.
 
 ## Pull requests
 
@@ -73,18 +73,34 @@ Install cargo-mutants, and cargo-nextest if the repository uses it, before this 
 On pull requests, cargo-mutants does not first run the tests without a mutant, so the job must `need` the one that does. A
 mutant counts as on changed lines when the code it replaces touches one.
 
+## Kotlin
+
+```yaml
+- uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@<published-commit-sha>
+  with:
+    tool: pitest
+    package: ":core"
+    goal: "80"
+    working-directory: android
+    base: origin/${{ github.base_ref }}
+```
+
+It runs the module's Pitest task on the classes in changed files, and only mutants on changed lines count. The classes and
+the threshold in the build apply to runs by hand. Pitest reports only at the end, so a stopped run tests nothing. Compile
+the module before this step. Every night tests all the code.
+
 ## Inputs
 
 | Input | Default | Meaning |
 |---|---|---|
 | `mode` | `changed` | `changed` or `nightly` |
 | `base` | none | For `changed`: commit SHA or remote branch to compare with |
-| `tool` | `stryker` | `stryker` or `cargo-mutants` |
-| `package` | none | For `cargo-mutants`: the package to test |
-| `goal` | none | For `cargo-mutants`: the lowest score that passes, in percent |
+| `tool` | `stryker` | `stryker`, `cargo-mutants` or `pitest` |
+| `package` | none | The package for `cargo-mutants`, or the Gradle module for `pitest` |
+| `goal` | none | For `cargo-mutants` and `pitest`: the lowest score that passes, in percent |
 | `config` | `stryker.config.mjs` | For `stryker`: the repository's config, `.mjs`, `.js` or `.json`. It needs a `mutate` list |
 | `tests` | none | For `changed`: glob of the unit test files, to run only the tests closest to the changed code |
-| `working-directory` | `.` | Folder with the `package.json` that installs Stryker, or the Cargo workspace |
+| `working-directory` | `.` | Folder with the `package.json` that installs Stryker, the Cargo workspace or the Gradle build |
 | `minutes` | `5` | Longest time to test |
 
 A Stryker run keeps the repository's settings. It overrides the reporters, the thresholds and `incremental`, and for

@@ -14,6 +14,16 @@ export function git(...args) {
   return run.stdout;
 }
 
+/** The lines a zero-context diff adds or changes. Lines that were only deleted leave no new code. */
+export function changedLines(diff) {
+  return [...diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gmu)]
+    .map(([, start, count]) => ({
+      first: Number(start),
+      last: Number(start) + Number(count ?? 1) - 1,
+    }))
+    .filter(({ first, last }) => last >= first);
+}
+
 /**
  * Files added or changed since the base commit, relative to the current folder, with their changed line ranges.
  * @param isWanted whether to include a path

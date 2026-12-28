@@ -1,0 +1,15 @@
+// Set by with-pitest.mjs: which classes to mutate, and a report instead of the build's own threshold.
+gradle.projectsEvaluated {
+    allprojects { project ->
+        project.plugins.withId("info.solidsoft.pitest") {
+            def pitest = project.extensions.getByName("pitest")
+            def classes = System.getenv("PITEST_CLASSES")
+            if (classes) pitest.targetClasses.set(classes.split(",").toList())
+            pitest.mutationThreshold.set(0)
+            pitest.failWhenNoMutations.set(false)
+            pitest.outputFormats.set(["XML"])
+            pitest.timestampedReports.set(false)
+            pitest.reportDir.set(new File(System.getenv("PITEST_REPORT")))
+        }
+    }
+}

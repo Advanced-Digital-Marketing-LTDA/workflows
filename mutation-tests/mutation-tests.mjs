@@ -13,9 +13,14 @@ import { git } from "../shared/changes.mjs";
 import { secondsFrom } from "../shared/stryker.mjs";
 import { code } from "./text.mjs";
 import { withCargo } from "./with-cargo.mjs";
+import { withPitest } from "./with-pitest.mjs";
 import { withStryker } from "./with-stryker.mjs";
 
-const TOOLS = { stryker: withStryker, "cargo-mutants": withCargo };
+const TOOLS = {
+  stryker: withStryker,
+  "cargo-mutants": withCargo,
+  pitest: withPitest,
+};
 const LISTED = 50;
 const DETECTED = new Set(["Killed", "Timeout"]);
 const MISSED = new Set(["Survived", "NoCoverage"]);
@@ -222,13 +227,18 @@ async function nightly(tool, seconds, env) {
 }
 
 export async function main(env) {
-  const { MODE, TOOL, MINUTES } = env;
+  const { MODE, TOOL, PACKAGE, GOAL, MINUTES } = env;
   if (MODE !== "changed" && MODE !== "nightly")
     throw new Error(`mode must be changed or nightly, not "${MODE}".`);
   if (!Object.hasOwn(TOOLS, TOOL))
     throw new Error(
       `tool must be one of ${Object.keys(TOOLS).join(", ")}, not "${TOOL}".`,
     );
+  if (TOOL !== "stryker") {
+    if (!PACKAGE) throw new Error("package is empty; pass what to test.");
+    if (!(Number(GOAL) > 0 && Number(GOAL) <= 100))
+      throw new Error(`goal must be a number up to 100, not "${GOAL}".`);
+  }
   const seconds = secondsFrom(MINUTES);
   const tool = await TOOLS[TOOL](env);
   return MODE === "changed"

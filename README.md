@@ -87,7 +87,7 @@ it imports but detects no fault planted in it. It uses the repository's own Stry
 
 ## Mutation tests
 
-The [`mutation-tests`](mutation-tests/action.yml) action runs StrykerJS or cargo-mutants for a limited time: 5 minutes
+The [`mutation-tests`](mutation-tests/action.yml) action runs StrykerJS, cargo-mutants or Pitest for a limited time: 5 minutes
 on the lines a pull request changes, or an hour a night on the next part of all the code. See
 [`docs/mutation-tests.md`](docs/mutation-tests.md) for setup and limits.
 

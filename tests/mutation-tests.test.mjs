@@ -15,11 +15,9 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { score } from "../mutation-tests/mutation-tests.mjs";
-import {
-  changedLines,
-  isMutated,
-  patternsFor,
-} from "../mutation-tests/with-stryker.mjs";
+import { classesIn, mutantsIn } from "../mutation-tests/with-pitest.mjs";
+import { isMutated, patternsFor } from "../mutation-tests/with-stryker.mjs";
+import { changedLines } from "../shared/changes.mjs";
 import {
   choose,
   onLines,
@@ -216,10 +214,11 @@ function repository(t, after = { "src/x.ts": "one\nTWO\nthree\n" }) {
   };
   const commit = (files) => {
     save(files);
-    git("add", "src", "stryker.config.mjs");
+    git("add", "src", "core", "stryker.config.mjs");
     git("commit", "-qm", "x");
   };
   git("init", "-q", "-b", "main");
+  save({ "core/keep": "" });
   commit({ "src/x.ts": "one\ntwo\nthree\n", "stryker.config.mjs": CONFIG });
   git("checkout", "-qb", "change");
   commit(after);
@@ -584,4 +583,89 @@ test("a night whose report failed is followed by one that reports", async (t) =>
   assert.equal((await run(repo, env)).status, 0);
   assert.equal(sent.length, 1);
   assert.equal((await run(repo, env)).given, null);
+});
+
+test("Kotlin: a file's classes are found, with its package and the class of its functions", () => {
+  const source =
+    "package a.b\n\n@JvmInline value class One(val x: Int)\ninternal data class Two(\nobject Three {\n  class Nested\nfun interface Four\n// class Not\n";
+  assert.deepEqual(
+    classesIn("core/File.kt", source).filter((name) => !name.endsWith("$*")),
+    ["a.b.FileKt", "a.b.One", "a.b.Two", "a.b.Three", "a.b.Four"],
+  );
+});
+
+const mutation = (status, line) =>
+  `<mutation detected='false' status='${status}' numberOfTestsRun='1'><sourceFile>File.kt</sourceFile><mutatedClass>a.b.One$Nested</mutatedClass><mutatedMethod>&lt;init&gt;</mutatedMethod><methodDescription>()V</methodDescription><lineNumber>${line}</lineNumber><mutator>M</mutator><indexes><index>4</index></indexes><blocks><block>0</block></blocks><killingTest/><description>removed call to &#39;a&#39;</description></mutation>\n`;
+const pitestReport = (...mutations) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<mutations partial="true">\n${mutations.join("")}</mutations>\n`;
+
+test("Kotlin: a Pitest report gives each mutant's place, change and status", () => {
+  const [found] = mutantsIn(pitestReport(mutation("NO_COVERAGE", 7)));
+  const { key, ...rest } = found;
+  assert.deepEqual(rest, {
+    status: "NoCoverage",
+    source: "a.b.File.kt",
+    line: 7,
+    change: "removed call to 'a' in <init>",
+  });
+  assert.equal(key.length, 20);
+  assert.throws(() => mutantsIn(pitestReport(mutation("NEW", 7))), /NEW/u);
+});
+
+const GRADLE = `#!/bin/sh
+echo "$PITEST_CLASSES" > classes
+[ -f hang ] && sleep 60
+[ -f report.xml ] && cp report.xml "$PITEST_REPORT/mutations.xml"
+exit 0
+`;
+function kotlin(t, ...mutations) {
+  const repo = repository(t);
+  const path = "core/src/main/kotlin/a/b/File.kt";
+  repo.commit({ [path]: "package a.b\nclass One\nval x = 1\n" });
+  repo.commit({ [path]: "package a.b\nclass One\nval x = 2\n" });
+  repo.save({ gradlew: GRADLE });
+  chmodSync(join(repo.cwd, "gradlew"), 0o755);
+  if (mutations.length > 0)
+    repo.save({ "report.xml": pitestReport(...mutations) });
+  const env = { TOOL: "pitest", PACKAGE: ":core", GOAL: "100", BASE: "HEAD~1" };
+  return { repo, env };
+}
+
+test("Kotlin: only mutants on changed lines count for a pull request", async (t) => {
+  const old = mutation("SURVIVED", 2);
+  const good = kotlin(t, old, mutation("KILLED", 3));
+  const passed = await run(good.repo, good.env);
+  assert.equal(passed.status, 0, passed.output);
+  assert.match(passed.summary, /Score: 100%/u);
+  assert.match(
+    readFileSync(join(good.repo.cwd, "classes"), "utf8"),
+    /a\.b\.One,a\.b\.One\$\*/u,
+  );
+  const bad = kotlin(t, old, mutation("SURVIVED", 3));
+  const failed = await run(bad.repo, bad.env);
+  assert.equal(failed.status, 1, failed.output);
+  assert.match(failed.summary, /`core\/src\/main\/kotlin\/a\/b\/File\.kt:3`/u);
+});
+
+test("Kotlin: a run that ends early or finds no mutant does not fail", async (t) => {
+  const { repo, env } = kotlin(t);
+  assert.match((await run(repo, env)).summary, /nothing to mutate/u);
+  repo.save({ hang: "" });
+  const stopped = await run(repo, { ...env, MINUTES: "0.02" });
+  assert.equal(stopped.status, 0, stopped.output);
+  assert.match(stopped.output, /^::warning title=Mutation tests::/mu);
+});
+
+test("Kotlin: a night tests everything", async (t) => {
+  const { env: nightly, sent } = await issues(t, []);
+  const { repo, env } = kotlin(
+    t,
+    mutation("SURVIVED", 2),
+    mutation("KILLED", 3),
+  );
+  const result = await run(repo, { ...env, ...nightly });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.summary, /Score so far: 50%/u);
+  assert.equal(readFileSync(join(repo.cwd, "classes"), "utf8"), "\n");
+  assert.equal(sent.length, 1);
 });
