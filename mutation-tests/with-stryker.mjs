@@ -56,7 +56,10 @@ export function fewFiles(testsOf, random) {
     files.push(file);
     tests = all;
   }
-  return { files, tests: [...tests].sort() };
+  return {
+    files,
+    tests: [...tests].sort((one, other) => one.localeCompare(other)),
+  };
 }
 
 /**

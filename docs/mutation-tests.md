@@ -39,10 +39,9 @@ distant test detects counts as not detected. When no test reaches any of the cha
 on:
   schedule:
     - cron: "0 6 * * *"
-permissions:
-  contents: read
-  issues: write
 ```
+
+The job needs `issues: write` besides `contents: read`.
 
 ```yaml
 - uses: Advanced-Digital-Marketing-LTDA/workflows/mutation-tests@<published-commit-sha>

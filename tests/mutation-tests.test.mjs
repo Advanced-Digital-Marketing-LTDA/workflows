@@ -205,7 +205,9 @@ test("random files are added until their tests would be more than ten", () => {
     assert.ok(tests.length > 0 && tests.length <= 10);
     assert.deepEqual(
       tests,
-      [...new Set(files.flatMap((file) => testsOf.get(file)))].sort(),
+      [...new Set(files.flatMap((file) => testsOf.get(file)))].sort(
+        (one, other) => one.localeCompare(other),
+      ),
     );
   }
   const many = Array.from({ length: 12 }, (_, id) => `t${id}`);

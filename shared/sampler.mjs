@@ -17,10 +17,10 @@ export const onLines = ({ start, end }, ranges) =>
 
 /** Random numbers from 0 to 1 that are the same for the same seed, a hexadecimal text such as a commit SHA. */
 export function seeded(seed) {
-  let state = parseInt(seed.slice(0, 8), 16);
+  let state = Number.parseInt(seed.slice(0, 8), 16);
   return () => {
     // The mulberry32 generator.
-    state = (state + 0x6d2b79f5) | 0;
+    state = (state + 0x6d2b79f5) >>> 0;
     let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
     mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
@@ -51,7 +51,10 @@ export function fitting(list, costOf, budget, random) {
 export function workers(concurrency, cores) {
   if (typeof concurrency === "number") return concurrency;
   if (concurrency)
-    return Math.max(1, Math.round((cores * parseFloat(concurrency)) / 100));
+    return Math.max(
+      1,
+      Math.round((cores * Number.parseFloat(concurrency)) / 100),
+    );
   return cores > 4 ? cores - 1 : cores;
 }
 
