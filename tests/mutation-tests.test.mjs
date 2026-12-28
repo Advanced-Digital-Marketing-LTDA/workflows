@@ -413,7 +413,10 @@ test("with a test glob, more files follow until something is mutated or half the
     ),
   );
   const env = { TESTS: "src/**/*.test.ts", BASE: "HEAD~1" };
-  repo.save({ "run.json": saw({}) });
+  repo.save({
+    "run.json": saw({}),
+    "stryker.config.mjs": CONFIG.replace("]", ', "!src/**/*.test.ts"]'),
+  });
   const none = await run(repo, env);
   assert.equal(none.status, 0, none.output);
   assert.match(none.summary, /nothing to mutate/u);
