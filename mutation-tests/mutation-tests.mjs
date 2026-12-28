@@ -47,14 +47,18 @@ function say(lines, summaryFile) {
 }
 
 /** The score, how much was tested and what was missed. */
-function outcome({ results, chosen, total }, result, goal) {
+function outcome({ results, chosen, total, files }, result, goal) {
   const missed = results.filter(({ status }) => MISSED.has(status));
+  const part =
+    files && files.tested < files.all
+      ? ` in ${files.tested} of ${plural(files.all, "changed file")}`
+      : "";
   return [
     `**Score: ${result === undefined ? "none" : percent(result)}**${goal === null ? "" : `, and the goal is ${goal}%`}`,
     "",
-    chosen === total
+    chosen === total && !part
       ? `Tested all ${plural(total, "mutant")}.`
-      : `Tested ${chosen} of ${plural(total, "mutant")}, chosen at random.`,
+      : `Tested ${chosen} of ${plural(total, "mutant")}${part}, chosen at random.`,
     ...(missed.length > 0 ? ["", "Not detected:", "", ...list(missed)] : []),
   ];
 }

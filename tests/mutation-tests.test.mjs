@@ -401,6 +401,34 @@ test("with a test glob, changed code that no test reaches fails", async (t) => {
   assert.equal(result.given, null);
 });
 
+test("with a test glob, more files follow until something is mutated or half the time is used", async (t) => {
+  const repo = repository(t);
+  const names = Array.from({ length: 24 }, (_, id) => `src/f${id}`);
+  repo.commit(
+    Object.fromEntries(
+      names.flatMap((name) => [
+        [`${name}.ts`, "x\n"],
+        [`${name}.test.ts`, `import "./${name.slice(4)}";\n`],
+      ]),
+    ),
+  );
+  const env = { TESTS: "src/**/*.test.ts", BASE: "HEAD~1" };
+  repo.save({ "run.json": saw({}) });
+  const none = await run(repo, env);
+  assert.equal(none.status, 0, none.output);
+  assert.match(none.summary, /nothing to mutate/u);
+  assert.equal(none.output.match(/^Running:$/gmu).length, 3);
+
+  repo.save({ "run.json": saw({ Killed: 4 }, 9) });
+  const all = await run(repo, env);
+  assert.match(all.summary, /Tested 12 of 27 mutants, chosen at random/u);
+  const short = await run(repo, { ...env, MINUTES: "0.0001" });
+  assert.match(
+    short.summary,
+    /Tested 4 of 9 mutants in 10 of 24 changed files, chosen at random/u,
+  );
+});
+
 test("the command fails when Stryker fails or writes no report", async (t) => {
   const repo = repository(t);
   assert.match((await run(repo)).output, /Stryker wrote no/u);

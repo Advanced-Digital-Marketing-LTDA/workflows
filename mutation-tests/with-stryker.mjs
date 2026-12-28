@@ -58,24 +58,49 @@ export function fewFiles(testsOf, random) {
   return { files, tests: [...tests].sort() };
 }
 
-/** The changed lines to mutate and the tests to run when the whole suite takes too long. */
-function narrowed(lines, { BASE, TESTS }) {
+/**
+ * Tests the changed lines when the whole suite takes too long: random files with only the tests closest to them, and then
+ * more files while less than half of the time is used or nothing was found to mutate.
+ */
+function testClosest(config, lines, milliseconds, { BASE, TESTS }) {
+  const start = Date.now();
   const changedTests = changesSince(
     BASE,
     (path) => matchesGlob(path, TESTS),
     changedLines,
   );
   const all = Object.keys(lines);
-  const { files, tests } = fewFiles(closestTests(all, TESTS, changedTests));
-  if (tests.length === 0)
-    throw new Error(`No test matching ${TESTS} reaches ${all.join(", ")}.`);
-  console.log(
-    `Mutating ${files.length} of ${all.length} changed file(s), chosen at random:\n${files.join("\n")}\n\nRunning ${tests.length} test file(s):\n${tests.join("\n")}`,
-  );
-  return {
-    lines: Object.fromEntries(files.map((file) => [file, lines[file]])),
-    testFiles: tests.map(literal),
-  };
+  const left = closestTests(all, TESTS, changedTests);
+  const tested = { results: [], chosen: 0, total: 0 };
+  let testFiles = [];
+  while (
+    left.size > 0 &&
+    (tested.total === 0 || Date.now() - start < milliseconds / 2)
+  ) {
+    const { files, tests } = fewFiles(left);
+    // What no test reaches comes last. Any test shows Stryker that nothing covers it.
+    if (tests.length > 0) testFiles = tests;
+    if (testFiles.length === 0)
+      throw new Error(`No test matching ${TESTS} reaches ${files.join(", ")}.`);
+    for (const file of files) left.delete(file);
+    console.log(
+      `Mutating, chosen at random:\n${files.join("\n")}\n\nRunning:\n${testFiles.join("\n")}`,
+    );
+    const some = Object.fromEntries(files.map((file) => [file, lines[file]]));
+    const { results, chosen, total } = test(
+      {
+        ...config,
+        mutate: patternsFor(some),
+        testFiles: testFiles.map(literal),
+      },
+      { lines: some, deadline: start + milliseconds },
+    );
+    tested.results.push(...results);
+    tested.chosen += chosen;
+    tested.total += total;
+  }
+  const files = { tested: all.length - left.size, all: all.length };
+  return { ...tested, files };
 }
 
 /** @returns the goal, and what runs the tests in each mode. */
@@ -94,19 +119,17 @@ export async function withStryker(env) {
     goal: config.thresholds?.break ?? null,
     changed(milliseconds) {
       const deadline = Date.now() + milliseconds;
-      const all = Object.fromEntries(
+      const lines = Object.fromEntries(
         changesSince(
           env.BASE,
           (path) => isMutated(path, config.mutate),
           changedLines,
         ),
       );
-      if (Object.keys(all).length === 0) return undefined;
-      const { lines, ...settings } = env.TESTS
-        ? narrowed(all, env)
-        : { lines: all };
+      if (Object.keys(lines).length === 0) return undefined;
+      if (env.TESTS) return testClosest(config, lines, milliseconds, env);
       return test(
-        { ...config, ...settings, mutate: patternsFor(lines) },
+        { ...config, mutate: patternsFor(lines) },
         { lines, deadline },
       );
     },
