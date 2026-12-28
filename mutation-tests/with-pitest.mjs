@@ -69,7 +69,12 @@ function test(module, files) {
   );
   const run = spawnSync(
     "./gradlew",
-    ["--no-daemon", "--init-script", SETTINGS, `${module}:pitest`],
+    [
+      "--no-daemon",
+      "--init-script",
+      SETTINGS,
+      `:${module}:pitest`.replace(/^:+/u, ":"),
+    ],
     {
       stdio: "inherit",
       env: {
@@ -91,7 +96,8 @@ function test(module, files) {
 
 /** @returns the goal, and what runs the tests in each mode. */
 export function withPitest({ BASE, PACKAGE, GOAL }) {
-  const sources = `${PACKAGE.replaceAll(":", "/").replace(/^\//u, "")}/src/main/`;
+  // :core is the folder core, and : is the root project.
+  const sources = `:${PACKAGE}:src:main:`.replace(/:+/gu, "/").slice(1);
   const pathOf = new Map(
     git("ls-files", "-z", "--", sources)
       .split("\0")

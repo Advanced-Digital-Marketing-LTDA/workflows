@@ -606,6 +606,15 @@ test("Kotlin: only mutants on changed lines count for a pull request", async (t)
   assert.match(failed.summary, /`core\/src\/main\/kotlin\/a\/b\/File\.kt:3`/u);
 });
 
+test("Kotlin: the root project of a build works too", async (t) => {
+  const { repo, env } = kotlin(t, mutation("KILLED", 3));
+  const path = "src/main/kotlin/a/b/File.kt";
+  repo.commit({ [path]: "package a.b\nclass One\nval x = 1\n" });
+  const result = await run(repo, { ...env, PACKAGE: ":" });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.summary, /Score: 100%/u);
+});
+
 test("Kotlin: a change without a mutant passes", async (t) => {
   const { repo, env } = kotlin(t);
   const result = await run(repo, env);
