@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -281,47 +280,39 @@ test("the repository's config keeps its settings and exclusions, and loses what 
     testRunner: "vitest",
     ignoreStatic: true,
     concurrency: 1,
-    incremental: true,
     coverageAnalysis: "off",
     mutate: ["src/**/*.ts", "!src/gen/**"],
-    thresholds: { high: 90, low: 80, break: 80 },
   };
   const {
     testRunner,
     ignoreStatic,
     concurrency,
-    incremental,
     coverageAnalysis,
     disableBail,
     mutate,
     testFiles,
-    thresholds,
-  } = narrowed(own, ["src/[id]/a.test.ts"], ["src/a.ts:1-3"], "r.json");
+  } = narrowed(own, ["src/[id]/a.test.ts"], ["src/a.ts:1-3"]);
   assert.deepEqual(
     {
       testRunner,
       ignoreStatic,
       concurrency,
-      incremental,
       coverageAnalysis,
       disableBail,
       mutate,
       testFiles,
-      broken: thresholds.break,
     },
     {
       testRunner: "vitest",
       ignoreStatic: true,
       concurrency: 1,
-      incremental: false,
       coverageAnalysis: "perTest",
       disableBail: true,
       mutate: ["src/a.ts:1-3", "!src/gen/**"],
       testFiles: ["src/[[]id[]]/a.test.ts"],
-      broken: null,
     },
   );
-  assert.deepEqual(narrowed({}, [], ["a.ts"], "r.json").mutate, ["a.ts"]);
+  assert.deepEqual(narrowed({}, [], ["a.ts"]).mutate, ["a.ts"]);
 });
 
 test("a sample stays inside the file, spreads over it and takes short or bracketed files whole", () => {
@@ -398,11 +389,9 @@ writeFileSync("given.json", JSON.stringify([...rounds, { ...config, texts: confi
 if (existsSync("fail")) process.exit(1);
 const report = ["prepared-" + (rounds.length + 1) + ".json", "prepared.json"].find((name) => existsSync(name));
 if (report) copyFileSync(report, config.jsonReporter.fileName);
-const events = "events-" + (rounds.length + 1) + ".jsonl";
-if (existsSync(events)) {
-  copyFileSync(events, process.env.LIVE_EVENTS);
-  setTimeout(() => {}, 60_000);
-}
+const sample = "sample-" + (rounds.length + 1) + ".json";
+if (existsSync(sample)) copyFileSync(sample, process.env.SAMPLE_RESULT);
+else writeFileSync(process.env.SAMPLE_RESULT, '{"chosen":1,"total":1}');
 `;
 
 /** A real repository: `before` is the base commit, `after` the change, and `later` is committed on the base branch afterwards. */
@@ -592,6 +581,8 @@ test("only the code that changed tests import is mutated, with other tests left 
   const done = run(repo, report([]));
   assert.equal(done.status, 0, done.stderr);
   assert.deepEqual(done.given[0].testFiles, ["src/r/y.test.ts"]);
+  assert.equal(done.given[0].incremental, false);
+  assert.equal(done.given[0].thresholds.break, null);
   assert.deepEqual(done.given[0].mutate, [
     "src/b.ts",
     "src/lib/c.js",
@@ -782,58 +773,17 @@ test("the command fails when a test goes missing in the second round", (t) => {
   assert.match(run(repo).stderr, /judged 0 test\(s\) instead of 1/u);
 });
 
-/** What a stopped run has written: the tests, a mutant that test a kills and test b only runs, and half a line. */
-const events = ({ cwd }, ...results) =>
-  [
-    {
-      type: "tests",
-      tests: ["a", "b"].map((id, index) => ({
-        id,
-        name: id,
-        fileName: join(realpathSync(cwd), "src/x.test.ts"),
-        startPosition: { line: 1 + 4 * index, column: 0 },
-      })),
-    },
-    ...results.map((result) => ({ type: "result", ...result })),
-  ]
-    .map((event) => `${JSON.stringify(event)}\n`)
-    .join("") + '{"type":"res';
-const SHORT = { MINUTES: "0.02" };
-
-test("a round stopped at the limit still proves tests, and the next judges the rest", (t) => {
-  const repo = repository(t, weakenedBoth);
-  const kill = mutant("Killed", ["a", "b"], ["a"]);
-  repo.save({
-    "events-1.jsonl": events(repo, kill),
-    "prepared-2.json": JSON.stringify(onlyFirstKills()),
-  });
-  const result = run(repo, undefined, SHORT);
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(
-    result.summary,
-    /1 verified, 1 detect nothing, 0 not checked\n/u,
-  );
-});
-
-test("tests still unproven at the limit are listed with a warning and do not fail", (t) => {
-  const repo = repository(t, weakenedBoth);
-  const run1 = events(repo, mutant("Killed", ["a", "b"], ["a"]));
-  const run2 = events(repo, mutant("Survived", ["b"]));
-  repo.save({ "events-1.jsonl": run1, "events-2.jsonl": run2 });
-  const result = run(repo, undefined, SHORT);
+test("a test that detects nothing in only a sample of the mutants is unproven, with a warning", (t) => {
+  const repo = repository(t, weakened);
+  repo.save({ "sample-2.json": '{"chosen":20,"total":90}' });
+  const result = run(repo, onlyFirstKills());
   assert.equal(result.status, 0, result.stderr);
-  assert.match(
-    result.summary,
-    /1 verified, 0 detect nothing, .* 1 out of time/u,
-  );
+  assert.match(result.summary, /0 detect nothing, .* 1 unproven/u);
   assert.match(result.stdout, /^::warning title=Verify tests::/mu);
 });
 
-test("a round stopped before Stryker knew the tests verifies nothing and warns", (t) => {
-  const repo = repository(t, weakenedBoth);
-  repo.save({ "events-1.jsonl": "" });
-  const result = run(repo, undefined, SHORT);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.summary, /0 verified, .* 1 out of time/u);
-  assert.match(result.stdout, /^::warning title=Verify tests::/mu);
+test("a sample in the first round alone leaves the verdict to the second", (t) => {
+  const repo = repository(t, weakened);
+  repo.save({ "sample-1.json": '{"chosen":20,"total":90}' });
+  assert.equal(run(repo, onlyFirstKills()).status, 1);
 });

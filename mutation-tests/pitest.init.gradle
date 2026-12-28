@@ -3,8 +3,7 @@ gradle.projectsEvaluated {
     allprojects { project ->
         project.plugins.withId("info.solidsoft.pitest") {
             def pitest = project.extensions.getByName("pitest")
-            def classes = System.getenv("PITEST_CLASSES")
-            if (classes) pitest.targetClasses.set(classes.split(",").toList())
+            pitest.targetClasses.set(System.getenv("PITEST_CLASSES").split(",").toList())
             pitest.mutationThreshold.set(0)
             pitest.failWhenNoMutations.set(false)
             pitest.outputFormats.set(["XML"])

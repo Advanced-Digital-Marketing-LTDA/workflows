@@ -16,7 +16,7 @@ inputs:
     required: false
     default: "."
   minutes:
-    description: Longest time to test, in minutes. Tests still unproven by then are listed with a warning and do not fail.
+    description: About how long to test, in minutes. It sets how many faults are planted. A test unproven by such a sample is listed with a warning and does not fail.
     required: false
     default: "5"
 runs:

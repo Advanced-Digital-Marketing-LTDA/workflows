@@ -1,12 +1,11 @@
 // Mutation tests of Kotlin with the Pitest plugin of the repository's own Gradle build.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { changedLines, changesSince, git } from "../shared/changes.mjs";
-import { TIMEOUT, wasStopped } from "../shared/limit.mjs";
+import { shuffle } from "../shared/sampler.mjs";
 
 const SETTINGS = fileURLToPath(
   new URL("./pitest.init.gradle", import.meta.url),
@@ -58,25 +57,19 @@ export function mutantsIn(xml) {
       source: `${owner.slice(0, owner.lastIndexOf(".") + 1)}${field("sourceFile")}`,
       line: Number(field("lineNumber")),
       change: `${field("description")} in ${field("mutatedMethod")}`,
-      key: createHash("sha256").update(body).digest("hex").slice(0, 20),
     };
   });
 }
 
-/** Runs Pitest on these classes, or on all that the build names. It writes its report at the end. */
-function test(module, classes, seconds) {
+/** Runs Pitest on the classes in these files. */
+function test(module, files) {
   const report = mkdtempSync(join(tmpdir(), "pitest-"));
+  const classes = files.flatMap((file) =>
+    classesIn(file, readFileSync(file, "utf8")),
+  );
   const run = spawnSync(
-    TIMEOUT,
-    [
-      "--kill-after=10",
-      String(seconds),
-      "./gradlew",
-      "--no-daemon",
-      "--init-script",
-      SETTINGS,
-      `${module}:pitest`,
-    ],
+    "./gradlew",
+    ["--no-daemon", "--init-script", SETTINGS, `${module}:pitest`],
     {
       stdio: "inherit",
       env: {
@@ -87,7 +80,6 @@ function test(module, classes, seconds) {
     },
   );
   if (run.error) throw run.error;
-  if (wasStopped(run)) return undefined;
   if (run.status !== 0)
     throw new Error(
       `Pitest failed with ${run.signal ?? `status ${run.status}`}.`,
@@ -110,44 +102,32 @@ export function withPitest({ BASE, PACKAGE, GOAL }) {
       }),
   );
   const outcome = (mutants) => {
-    if (!mutants) return { finished: false, results: [] };
     const results = mutants.map((mutant) => ({
       ...mutant,
       file: pathOf.get(mutant.source) ?? mutant.source,
     }));
-    const uncovered = results.filter(
-      ({ status }) => status === "NoCoverage",
-    ).length;
-    return {
-      plan: {
-        covered: results.length - uncovered,
-        uncovered,
-        keys: results.map(({ key }) => key),
-      },
-      results,
-      finished: true,
-    };
+    return { results, chosen: results.length, total: results.length };
   };
   return {
     goal: Number(GOAL),
-    changed(seconds) {
+    changed() {
       const lines = changesSince(
         BASE,
         (path) => path.startsWith(sources) && path.endsWith(".kt"),
         changedLines,
       );
       if (lines.size === 0) return undefined;
-      const classes = [...lines.keys()].flatMap((path) =>
-        classesIn(path, readFileSync(path, "utf8")),
-      );
+      const onChanged = ({ source, line }) =>
+        lines
+          .get(pathOf.get(source))
+          ?.some(({ first, last }) => line >= first && line <= last);
+      return outcome(test(PACKAGE, [...lines.keys()]).filter(onChanged));
+    },
+    nightly(share) {
+      const files = shuffle([...pathOf.values()]);
       return outcome(
-        test(PACKAGE, classes, seconds)?.filter(({ source, line }) =>
-          lines
-            .get(pathOf.get(source))
-            ?.some(({ first, last }) => line >= first && line <= last),
-        ),
+        test(PACKAGE, files.slice(0, Math.ceil(files.length * share))),
       );
     },
-    nightly: (_, seconds) => outcome(test(PACKAGE, [], seconds)),
   };
 }

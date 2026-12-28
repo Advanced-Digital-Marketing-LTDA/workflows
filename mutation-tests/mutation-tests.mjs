@@ -1,45 +1,25 @@
-// Runs mutation tests for a limited time, on the lines a pull request changes or on the next part of all the code, and scores
-// what it got through. Setup and limits: docs/mutation-tests.md.
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname } from "node:path";
+// Runs mutation tests on a random sample: of the lines a pull request changes, small enough for a few minutes, or of half
+// of all the code. Setup and limits: docs/mutation-tests.md.
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { git } from "../shared/changes.mjs";
-import { secondsFrom } from "../shared/stryker.mjs";
+import { millisecondsFrom } from "../shared/stryker.mjs";
 import { code } from "./text.mjs";
-import { withCargo } from "./with-cargo.mjs";
 import { withPitest } from "./with-pitest.mjs";
 import { withStryker } from "./with-stryker.mjs";
 
-const TOOLS = {
-  stryker: withStryker,
-  "cargo-mutants": withCargo,
-  pitest: withPitest,
-};
+const TOOLS = { stryker: withStryker, pitest: withPitest };
+const NIGHTLY_SHARE = 0.5;
 const LISTED = 50;
 const DETECTED = new Set(["Killed", "Timeout"]);
 const MISSED = new Set(["Survived", "NoCoverage"]);
 
-/**
- * The score of a run, which may have been stopped early. Stryker reports code that no test covers at once and the rest
- * one by one, so for a stopped run the share detected so far stands for all covered mutants.
- * @returns undefined when nothing was tested
- */
-export function score({ covered, uncovered }, results, finished) {
+/** The share of mutants that the tests detected, in percent, or undefined when none could be tested. */
+export function score(results) {
   const count = (statuses) =>
     results.filter(({ status }) => statuses.has(status)).length;
   const detected = count(DETECTED);
-  const survived = count(new Set(["Survived"]));
-  const tested = detected + survived;
-  if (tested === 0 && (covered > 0 || uncovered === 0)) return undefined;
-  const share = tested === 0 ? 0 : detected / tested;
-  const weight = finished ? tested : covered;
-  return (100 * share * weight) / (weight + uncovered);
+  const valid = detected + count(MISSED);
+  return valid === 0 ? undefined : (100 * detected) / valid;
 }
 
 const describe = ({ file, line, change, status }) =>
@@ -66,80 +46,41 @@ function say(lines, summaryFile) {
   if (summaryFile) appendFileSync(summaryFile, text);
 }
 
-function changed(tool, seconds, env) {
-  const { goal } = tool;
-  const tested = tool.changed(seconds);
-  if (!tested) {
-    say(
-      ["## Mutation tests", "", "No changed code to test."],
-      env.GITHUB_STEP_SUMMARY,
-    );
-    return 0;
-  }
-  const { plan, results, finished } = tested;
-  const total = plan && plan.covered + plan.uncovered;
-  const heading = ["## Mutation tests on changed lines", ""];
-  if (total === 0) {
-    say(
-      [...heading, "The changed lines have nothing to mutate."],
-      env.GITHUB_STEP_SUMMARY,
-    );
-    return 0;
-  }
-  const result = plan && score(plan, results, finished);
-  if (result === undefined) {
-    const reason = finished
-      ? "None of the mutants in the changed lines could be tested."
-      : `The ${env.MINUTES}-minute limit ran out before any mutant was tested, so the changed lines are not mutation tested.`;
-    say([...heading, reason], env.GITHUB_STEP_SUMMARY);
-    console.log(`::warning title=Mutation tests::${reason}`);
-    return 0;
-  }
+/** The score, how much was tested and what was missed. */
+function outcome({ results, chosen, total }, result, goal) {
   const missed = results.filter(({ status }) => MISSED.has(status));
-  say(
-    [
-      ...heading,
-      `**Score: ${percent(result)}**${goal === null ? "" : `, and the goal is ${goal}%`}`,
-      "",
-      finished
-        ? `Tested all ${plural(total, "mutant")}.`
-        : `Tested ${results.length} of ${plural(total, "mutant")}, chosen at random, before the ${env.MINUTES}-minute limit.`,
-      ...(missed.length > 0 ? ["", "Not detected:", "", ...list(missed)] : []),
-    ],
-    env.GITHUB_STEP_SUMMARY,
-  );
-  if (goal === null || result >= goal) return 0;
+  return [
+    `**Score: ${result === undefined ? "none" : percent(result)}**${goal === null ? "" : `, and the goal is ${goal}%`}`,
+    "",
+    chosen === total
+      ? `Tested all ${plural(total, "mutant")}.`
+      : `Tested ${chosen} of ${plural(total, "mutant")}, chosen at random.`,
+    ...(missed.length > 0 ? ["", "Not detected:", "", ...list(missed)] : []),
+  ];
+}
+
+function changed(tool, milliseconds, env) {
+  const { goal } = tool;
+  const heading = ["## Mutation tests on changed lines", ""];
+  const tested = tool.changed(milliseconds);
+  if (!tested || tested.total === 0) {
+    say(
+      [...heading, "The change has nothing to mutate."],
+      env.GITHUB_STEP_SUMMARY,
+    );
+    return 0;
+  }
+  const result = score(tested.results);
+  say([...heading, ...outcome(tested, result, goal)], env.GITHUB_STEP_SUMMARY);
+  if (result === undefined)
+    console.log(
+      "::warning title=Mutation tests::None of the mutants in the changed lines could be tested.",
+    );
+  if (goal === null || result === undefined || result >= goal) return 0;
   console.log(
     `::error title=Mutation tests::The changed lines score ${percent(result)}, under the goal of ${goal}%.`,
   );
   return 1;
-}
-
-/** Keeps what is known of the mutants still in the code, and adds the new results. */
-function advance(state, plan, results) {
-  const known = { ...state.results };
-  for (const { key, status, file, line, change } of results)
-    known[key] = MISSED.has(status)
-      ? { status, file, line, change }
-      : { status };
-  const current = new Set(plan.keys);
-  return {
-    tree: null,
-    results: Object.fromEntries(
-      Object.entries(known).filter(([key]) => current.has(key)),
-    ),
-  };
-}
-
-const readState = (file) =>
-  existsSync(file)
-    ? JSON.parse(readFileSync(file, "utf8"))
-    : { tree: null, results: {} };
-
-function save(state, env) {
-  mkdirSync(dirname(env.STATE), { recursive: true });
-  writeFileSync(env.STATE, JSON.stringify(state));
-  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "saved=true\n");
 }
 
 async function github(env, method, path, body) {
@@ -178,51 +119,15 @@ export async function report(env, body) {
   console.log(`Weak spots are listed in ${issue.html_url}`);
 }
 
-async function nightly(tool, seconds, env) {
+async function nightly(tool, env) {
   const { goal } = tool;
-  const heading = ["## Nightly mutation tests", ""];
-  const tree = git(
-    "rev-parse",
-    `HEAD:${git("rev-parse", "--show-prefix").trim()}`,
-  ).trim();
-  let state = readState(env.STATE);
-  if (state.tree === tree) {
-    say(
-      [
-        ...heading,
-        "The code has not changed since every mutant was last tested.",
-      ],
-      env.GITHUB_STEP_SUMMARY,
-    );
-    return 0;
-  }
-  // A finished round starts over once the code changes, because changed tests can weaken unchanged code.
-  if (state.tree) state = { tree: null, results: {} };
-  const { plan, results, finished } = tool.nightly(
-    Object.keys(state.results),
-    seconds,
-  );
-  if (!plan)
-    throw new Error(
-      `The tests did not get ready within ${env.MINUTES} minutes, so nothing was tested.`,
-    );
-  state = advance(state, plan, results);
-  save(state, env);
-  const known = Object.values(state.results);
-  const total = plan.covered + plan.uncovered;
-  const result = score(plan, known, finished);
-  const missed = known.filter(({ status }) => MISSED.has(status));
-  const lines = [
-    `Tested ${plural(results.length, "mutant")} tonight, and ${known.length} of ${total} in this round.`,
-    "",
-    `**Score so far: ${result === undefined ? "none yet" : percent(result)}**${goal === null ? "" : `, and the goal is ${goal}%`}`,
-    ...(missed.length > 0 ? ["", "Not detected:", "", ...list(missed)] : []),
-  ];
-  say([...heading, ...lines], env.GITHUB_STEP_SUMMARY);
-  if (goal !== null && result !== undefined && result < goal)
-    await report(env, lines.join("\n"));
-  // Only now, so that a night whose report failed is followed by one that reports again.
-  if (finished) save({ ...state, tree }, env);
+  const tested = tool.nightly(NIGHTLY_SHARE);
+  const result = score(tested.results);
+  if (result === undefined)
+    throw new Error("No mutant could be tested, so this night proves nothing.");
+  const lines = outcome(tested, result, goal);
+  say(["## Nightly mutation tests", "", ...lines], env.GITHUB_STEP_SUMMARY);
+  if (goal !== null && result < goal) await report(env, lines.join("\n"));
   return 0;
 }
 
@@ -239,11 +144,11 @@ export async function main(env) {
     if (!(Number(GOAL) > 0 && Number(GOAL) <= 100))
       throw new Error(`goal must be a number up to 100, not "${GOAL}".`);
   }
-  const seconds = secondsFrom(MINUTES);
+  const milliseconds = millisecondsFrom(MINUTES);
   const tool = await TOOLS[TOOL](env);
   return MODE === "changed"
-    ? changed(tool, seconds, env)
-    : nightly(tool, seconds, env);
+    ? changed(tool, milliseconds, env)
+    : nightly(tool, env);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

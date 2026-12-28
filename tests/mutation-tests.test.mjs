@@ -20,10 +20,11 @@ import { isMutated, patternsFor } from "../mutation-tests/with-stryker.mjs";
 import { changedLines } from "../shared/changes.mjs";
 import {
   choose,
+  fitting,
   onLines,
-  readEvents,
   shuffle,
-} from "../shared/live-results.mjs";
+  workers,
+} from "../shared/sampler.mjs";
 
 const script = fileURLToPath(
   new URL("../mutation-tests/mutation-tests.mjs", import.meta.url),
@@ -94,42 +95,75 @@ test("a shuffled list keeps every item", () => {
   }
 });
 
+test("a sample fits the budget, and ends at the first item that does not", () => {
+  const random = numbers();
+  for (let run = 0; run < 300; run += 1) {
+    const costs = Array.from({ length: 60 }, () => Math.ceil(random() * 50));
+    const budget = Math.floor(random() * 2000);
+    const chosen = fitting(costs, (cost) => cost, budget, random);
+    const spent = chosen.reduce((sum, cost) => sum + cost, 0);
+    assert.ok(spent <= budget || chosen.length === 10);
+    // The one after it was at most 50, so the budget is nearly used up.
+    assert.ok(chosen.length === 60 || spent + 50 > budget);
+  }
+});
+
+test("at least ten items run when there is no time left, or all when there are fewer", () => {
+  const sizes = [3, 10, 40].map(
+    (length) =>
+      fitting(Array.from({ length }), () => 5, -100, numbers()).length,
+  );
+  assert.deepEqual(sizes, [3, 10, 10]);
+});
+
 const plans = (count) =>
   Array.from({ length: count }, (_, id) => ({
     plan: id % 5 === 4 ? "EarlyResult" : "Run",
+    netTime: 1000,
     mutant: {
       id,
       fileName: "a.ts",
       location: { start: { line: id }, end: { line: id } },
     },
-    runOptions: { testFilter: id % 3 === 0 ? [] : ["t"] },
+    runOptions: { testFilter: id % 2 === 0 ? [] : ["t"] },
   }));
-const byId = ({ id }) => `k${id}`;
+const ids = ({ chosen }) =>
+  chosen.map(({ mutant }) => mutant.id).sort((a, b) => a - b);
 
-test("night after night, every mutant is tested once and none twice", () => {
+test("a budget pays for covered mutants, and those that no test covers are free", () => {
+  const { chosen, total } = choose(plans(100), { budget: 40_000 }, numbers());
+  const covered = chosen.filter(({ mutant }) => mutant.id % 2 === 1).length;
+  assert.equal(total, 80);
+  assert.equal(covered, 20);
+  assert.ok(chosen.length > covered && chosen.length < total);
+});
+
+test("a share is a random part of all, different each time", () => {
   const random = numbers();
-  const done = new Set();
-  const all = plans(100).filter(({ plan }) => plan === "Run").length;
-  for (let night = 0; done.size < all; night += 1) {
-    const left = plans(100);
-    const { covered, uncovered, keys } = choose(left, { done }, byId, random);
-    assert.equal(covered + uncovered, all);
-    assert.equal(keys.length, all);
-    assert.equal(left.length, all - done.size);
-    for (const { mutant } of left.slice(0, 1 + Math.floor(random() * 30))) {
-      assert.ok(!done.has(byId(mutant)));
-      done.add(byId(mutant));
-    }
-    assert.ok(night < all);
-  }
+  const nights = Array.from({ length: 20 }, () =>
+    ids(choose(plans(100), { share: 0.5 }, random)),
+  );
+  for (const night of nights) assert.equal(new Set(night).size, 40);
+  assert.notDeepEqual(nights[0], nights[1]);
+  assert.equal(new Set(nights.flat()).size, 80);
 });
 
 test("with changed lines, only the mutants on them run", () => {
-  const list = plans(20);
   const lines = { "a.ts": [{ first: 1, last: 4 }] };
-  const chosen = choose(list, { lines, done: new Set() }, byId);
-  assert.deepEqual(list.map(({ mutant }) => mutant.id).sort(), [0, 1, 2, 3]);
-  assert.deepEqual([chosen.covered, chosen.uncovered], [2, 2]);
+  const chosen = choose(plans(20), { lines, budget: 1e9 }, numbers());
+  assert.deepEqual([ids(chosen), chosen.total], [[0, 1, 2, 3], 4]);
+});
+
+test("the number of mutants tested at once is Stryker's", () => {
+  assert.deepEqual(
+    [
+      workers(3, 8),
+      workers("50%", 4),
+      workers(undefined, 4),
+      workers(undefined, 8),
+    ],
+    [3, 2, 4, 7],
+  );
 });
 
 const results = (counts) =>
@@ -137,59 +171,31 @@ const results = (counts) =>
     Array.from({ length: count }, () => ({ status })),
   );
 
-test("a finished run scores as Stryker does", () => {
-  const plan = { covered: 10, uncovered: 2 };
+test("the score counts timeouts as detected, and leaves out what could not run", () => {
   const all = {
     Killed: 6,
     Timeout: 1,
     Survived: 1,
-    RuntimeError: 2,
     NoCoverage: 2,
+    RuntimeError: 2,
+    Ignored: 5,
   };
-  assert.equal(score(plan, results(all), true), 70);
-  assert.equal(
-    score({ covered: 0, uncovered: 3 }, results({ NoCoverage: 3 }), true),
-    0,
-  );
-});
-
-test("a stopped run weighs untested code against the covered mutants, not against the few tested", () => {
-  const plan = { covered: 90, uncovered: 10 };
-  const some = results({ Killed: 5, NoCoverage: 10 });
-  assert.equal(score(plan, some, false), 90);
-  assert.equal(score(plan, results({ NoCoverage: 10 }), false), undefined);
-  assert.equal(score({ covered: 0, uncovered: 0 }, [], true), undefined);
-});
-
-test("a score stays between 0 and 100", () => {
-  const random = numbers();
-  const some = () => Math.floor(random() * 9);
-  for (let run = 0; run < 500; run += 1) {
-    const tested = { Killed: some(), Timeout: some(), Survived: some() };
-    const covered = tested.Killed + tested.Timeout + tested.Survived + some();
-    const result = score(
-      { covered, uncovered: some() },
-      results(tested),
-      run % 2 === 0,
-    );
-    assert.ok(result === undefined || (result >= 0 && result <= 100));
-  }
-});
-
-test("half a line left by a stopped run is ignored", () => {
-  assert.deepEqual(readEvents('{"type":"plan"}\n{"typ'), [{ type: "plan" }]);
-  assert.deepEqual(readEvents(""), []);
+  assert.equal(score(results(all)), 70);
+  assert.equal(score(results({ NoCoverage: 3 })), 0);
+  assert.equal(score(results({ RuntimeError: 3 })), undefined);
 });
 
 /** Stands in for Stryker: records its config and options, and reports the events the test prepared. */
 const STRYKER = `
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const config = JSON.parse(readFileSync(process.argv[3], "utf8"));
-const options = JSON.parse(readFileSync(process.env.LIVE_OPTIONS, "utf8"));
-writeFileSync("given.json", JSON.stringify({ config, options }));
+const wish = JSON.parse(readFileSync(process.env.SAMPLE_WISH, "utf8"));
+writeFileSync("given.json", JSON.stringify({ config, wish }));
 if (existsSync("fail")) process.exit(1);
-if (existsSync("events.jsonl")) copyFileSync("events.jsonl", process.env.LIVE_EVENTS);
-if (existsSync("hang")) setTimeout(() => {}, 60_000);
+if (!existsSync("run.json")) process.exit();
+const { sample, report } = JSON.parse(readFileSync("run.json", "utf8"));
+writeFileSync(process.env.SAMPLE_RESULT, JSON.stringify(sample));
+writeFileSync(config.jsonReporter.fileName, JSON.stringify(report));
 `;
 const CONFIG =
   'export default { mutate: ["src/**/*.ts"], incremental: true, thresholds: { break: 80 } };';
@@ -229,27 +235,19 @@ function repository(t, after = { "src/x.ts": "one\nTWO\nthree\n" }) {
   return { cwd, save, commit };
 }
 
-/** The events of a run with these results. */
-function saw(counts, plan) {
-  const list = results(counts).map(({ status }, index) => ({
-    type: "result",
-    key: `k${index}`,
+/** A run with these results, of a sample from `total` mutants. */
+function saw(counts, total) {
+  const mutants = results(counts).map(({ status }) => ({
     status,
-    file: "src/x.ts",
-    line: 2,
+    location: { start: { line: 2 } },
     mutatorName: "StringLiteral",
     replacement: '""',
   }));
-  const keys = list.map(({ key }) => key);
-  const uncovered = counts.NoCoverage ?? 0;
-  const start = {
-    type: "plan",
-    covered: list.length - uncovered,
-    uncovered,
-    keys,
-    ...plan,
-  };
-  return [start, ...list].map((event) => `${JSON.stringify(event)}\n`).join("");
+  const chosen = mutants.length;
+  return JSON.stringify({
+    sample: { chosen, total: total ?? chosen },
+    report: { files: { "src/x.ts": { mutants } } },
+  });
 }
 
 async function run({ cwd }, env = {}) {
@@ -265,9 +263,7 @@ async function run({ cwd }, env = {}) {
       BASE: "main",
       CONFIG: "stryker.config.mjs",
       MINUTES: "5",
-      STATE: join(cwd, "state/state.json"),
       GITHUB_STEP_SUMMARY: summary,
-      GITHUB_OUTPUT: join(cwd, "output"),
       ...env,
     },
   });
@@ -286,28 +282,28 @@ async function run({ cwd }, env = {}) {
 
 test("a pull request below the goal fails and lists what was missed", async (t) => {
   const repo = repository(t);
-  repo.save({ "events.jsonl": saw({ Killed: 3, Survived: 1 }) });
+  repo.save({ "run.json": saw({ Killed: 3, Survived: 1 }) });
   const result = await run(repo);
   assert.equal(result.status, 1, result.output);
   assert.match(result.summary, /Score: 75%\*\*, and the goal is 80%/u);
   assert.match(result.summary, /`src\/x\.ts:2` StringLiteral/u);
   assert.deepEqual(result.given.config.mutate, ["src/x.ts:2-2"]);
   assert.equal(result.given.config.incremental, false);
-  assert.deepEqual(result.given.options.lines, {
-    "src/x.ts": [{ first: 2, last: 2 }],
-  });
+  const { lines, deadline } = result.given.wish;
+  assert.deepEqual(lines, { "src/x.ts": [{ first: 2, last: 2 }] });
+  assert.ok(Math.abs(deadline - Date.now() - 300_000) < 10_000);
 });
 
 test("a pull request at the goal passes", async (t) => {
   const repo = repository(t);
-  repo.save({ "events.jsonl": saw({ Killed: 4, Survived: 1 }) });
+  repo.save({ "run.json": saw({ Killed: 4, Survived: 1 }) });
   assert.equal((await run(repo)).status, 0);
 });
 
 test("without a goal, the score is only reported", async (t) => {
   const repo = repository(t);
   repo.save({
-    "events.jsonl": saw({ Survived: 1 }),
+    "run.json": saw({ Survived: 1 }),
     "stryker.config.mjs": 'export default { mutate: ["src/**/*.ts"] };',
   });
   const result = await run(repo);
@@ -315,21 +311,19 @@ test("without a goal, the score is only reported", async (t) => {
   assert.match(result.summary, /Score: 0%/u);
 });
 
-test("a run stopped at the limit is scored on what it got through", async (t) => {
+test("a sample is scored on its own, and the summary says how large it was", async (t) => {
   const repo = repository(t);
-  repo.save({
-    "events.jsonl": saw({ Killed: 1, Survived: 3 }, { covered: 50 }),
-    hang: "",
-  });
-  const result = await run(repo, { MINUTES: "0.02" });
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.summary, /Tested 4 of 50 mutants/u);
+  repo.save({ "run.json": saw({ Killed: 9, Survived: 1 }, 50) });
+  const result = await run(repo);
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.summary, /Score: 90%/u);
+  assert.match(result.summary, /Tested 10 of 50 mutants, chosen at random/u);
 });
 
-test("a run stopped before any test warns that nothing was tested", async (t) => {
+test("when no mutant could be tested, a warning says so", async (t) => {
   const repo = repository(t);
-  repo.save({ hang: "" });
-  const result = await run(repo, { MINUTES: "0.02" });
+  repo.save({ "run.json": saw({ RuntimeError: 2 }) });
+  const result = await run(repo);
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /^::warning title=Mutation tests::/mu);
 });
@@ -351,7 +345,7 @@ test("with a test glob, only the closest tests and the changed ones run", async 
     "src/[id]/route.test.ts": from("./route"),
     "src/other.test.ts": from("./far"),
   });
-  repo.save({ "events.jsonl": saw({ Killed: 1 }) });
+  repo.save({ "run.json": saw({ Killed: 1 }) });
   const files = async (base) => {
     const env = { TESTS: "src/**/*.test.ts", BASE: base };
     const { status, output, given } = await run(repo, env);
@@ -378,9 +372,9 @@ test("with a test glob, changed code that no test reaches fails", async (t) => {
   assert.equal(result.given, null);
 });
 
-test("the command fails when Stryker fails or gives no plan", async (t) => {
+test("the command fails when Stryker fails or writes no report", async (t) => {
   const repo = repository(t);
-  assert.match((await run(repo)).output, /ended without a plan/u);
+  assert.match((await run(repo)).output, /Stryker wrote no/u);
   repo.save({ fail: "" });
   const failed = await run(repo);
   assert.notEqual(failed.status, 0);
@@ -394,9 +388,8 @@ test("the command refuses bad settings", async (t) => {
     { MODE: "all" },
     { TOOL: "other" },
     { TOOL: "toString" },
-    { TOOL: "cargo-mutants" },
-    { TOOL: "cargo-mutants", PACKAGE: "x", GOAL: "0" },
-    { TOOL: "cargo-mutants", PACKAGE: "x", GOAL: "80", BASE: "" },
+    { TOOL: "pitest" },
+    { TOOL: "pitest", PACKAGE: ":core", GOAL: "0" },
     { MINUTES: "0" },
     { MINUTES: "" },
     { BASE: "" },
@@ -435,49 +428,27 @@ async function issues(t, open, working = () => true) {
   };
 }
 
-test("a night takes up where the last one stopped, and rests once all is tested", async (t) => {
+test("a night tests half of all the code, and reports nothing at the goal", async (t) => {
   const repo = repository(t);
   const { env, sent } = await issues(t, []);
-  const keys = ["k0", "k1", "k2", "k3"];
-  repo.save({
-    "events.jsonl": saw({ Killed: 2 }, { covered: 4, keys }),
-    hang: "",
-  });
-  const first = await run(repo, { ...env, MINUTES: "0.02" });
-  assert.equal(first.status, 0, first.output);
-  assert.deepEqual(first.given.options.done, []);
-  assert.match(
-    readFileSync(join(repo.cwd, "output"), "utf8"),
-    /^(?:saved=true\n)+$/u,
-  );
-
-  rmSync(join(repo.cwd, "hang"));
-  const rest = saw({ Killed: 4 }).split("\n");
-  repo.save({ "events.jsonl": [rest[0], rest[3], rest[4], ""].join("\n") });
-  const second = await run(repo, env);
-  assert.deepEqual(second.given.options.done, ["k0", "k1"]);
-  assert.match(second.summary, /2 mutants tonight, and 4 of 4/u);
-  assert.match(second.summary, /Score so far: 100%/u);
-
-  assert.equal((await run(repo, env)).given, null);
-  repo.commit({ "src/x.ts": "new\n" });
-  assert.deepEqual((await run(repo, env)).given.options.done, []);
+  repo.save({ "run.json": saw({ Killed: 4, Survived: 1 }, 10) });
+  const result = await run(repo, env);
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.given.wish, { share: 0.5 });
+  assert.deepEqual(result.given.config.mutate, ["src/**/*.ts"]);
+  assert.match(result.summary, /Tested 5 of 10 mutants/u);
   assert.deepEqual(sent, []);
 });
 
-test("results of code that is gone are dropped", async (t) => {
+test("a night fails when nothing could be tested or the issue cannot be written", async (t) => {
   const repo = repository(t);
-  const { env } = await issues(t, []);
-  repo.save({ "events.jsonl": saw({ Killed: 9 }, { covered: 20 }), hang: "" });
-  await run(repo, { ...env, MINUTES: "0.02" });
-  repo.save({
-    "events.jsonl": saw(
-      { Killed: 1 },
-      { covered: 5, keys: ["k0", "k7", "new"] },
-    ),
-  });
-  const result = await run(repo, { ...env, MINUTES: "0.02" });
-  assert.match(result.summary, /and 2 of 5 in this round/u);
+  const { env } = await issues(t, [], () => false);
+  repo.save({ "run.json": saw({ RuntimeError: 1 }) });
+  assert.match((await run(repo, env)).output, /this night proves nothing/u);
+  repo.save({ "run.json": saw({ Survived: 1 }) });
+  const failed = await run(repo, env);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.output, /GitHub answered 503/u);
 });
 
 test("below the goal, a night opens one issue and later updates it", async (t) => {
@@ -485,7 +456,7 @@ test("below the goal, a night opens one issue and later updates it", async (t) =
   const title = "Mutation tests: weak spots (server/a.mjs)";
   const none = await issues(t, [{ number: 3, title, pull_request: {} }]);
   const repo = repository(t);
-  repo.save({ "events.jsonl": weak });
+  repo.save({ "run.json": weak });
   const opened = await run(repo, none.env);
   assert.equal(opened.status, 0, opened.output);
   assert.equal(none.sent.length, 1);
@@ -494,95 +465,12 @@ test("below the goal, a night opens one issue and later updates it", async (t) =
 
   const one = await issues(t, [{ number: 4, title }]);
   const again = repository(t);
-  again.save({ "events.jsonl": weak });
+  again.save({ "run.json": weak });
   await run(again, one.env);
   assert.deepEqual(
     one.sent.map(({ method, url }) => [method, url]),
     [["PATCH", "/repos/o/r/issues/4"]],
   );
-});
-
-/** Stands in for cargo-mutants: lists four mutants, records its arguments and tests the ones it was not told to skip. */
-const CARGO = `#!/usr/bin/env node
-const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
-const args = process.argv.slice(2);
-const names = [2, 3, 4, 5].map((line) => "src/a.rs:" + line + ":1: replace + with -");
-if (args.includes("--list")) {
-  if (!existsSync("nothing")) console.log(JSON.stringify(names.map((name, index) => ({ name, file: "src/a.rs", span: { start: { line: index + 2 } } }))));
-  process.exit();
-}
-writeFileSync("given.json", JSON.stringify(args));
-if (existsSync("fail")) process.exit(4);
-const out = args[args.indexOf("--output") + 1] + "/mutants.out/";
-const skipped = readFileSync(out + "caught.txt", "utf8").split("\\n");
-writeFileSync(out + "caught.txt", "");
-const left = names.filter((name) => !skipped.includes(name));
-for (const name of left.slice(0, Number(readFileSync("some", "utf8"))))
-  appendFileSync(out + (name.includes("a.rs:5") ? "missed.txt" : "caught.txt"), name + "\\n");
-if (existsSync("hang")) setTimeout(() => {}, 60_000);
-else process.exit(left.some((name) => name.includes("a.rs:5")) ? 2 : 0);
-`;
-function rust(t, some) {
-  const repo = repository(t);
-  repo.save({ "bin/cargo": CARGO, "src/a.rs": "one\n", some });
-  chmodSync(join(repo.cwd, "bin/cargo"), 0o755);
-  const env = {
-    TOOL: "cargo-mutants",
-    PACKAGE: "x",
-    GOAL: "80",
-    PATH: `${join(repo.cwd, "bin")}:${dirname(process.execPath)}:${process.env.PATH}`,
-  };
-  return { repo, env };
-}
-
-test("Rust: a pull request below the goal fails and lists the survivor", async (t) => {
-  const { repo, env } = rust(t, "4");
-  const result = await run(repo, env);
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.summary, /Score: 75%/u);
-  assert.match(result.summary, /`src\/a\.rs:5` replace \+ with -/u);
-  assert.ok(result.given.includes("--in-diff"));
-});
-
-test("Rust: a stopped run is scored, and one with nothing to mutate or a failure is not", async (t) => {
-  const { repo, env } = rust(t, "2");
-  repo.save({ hang: "" });
-  const stopped = await run(repo, { ...env, MINUTES: "0.02" });
-  assert.equal(stopped.status, 0, stopped.output);
-  assert.match(stopped.summary, /Tested 2 of 4 mutants/u);
-  repo.save({ fail: "" });
-  assert.match((await run(repo, env)).output, /failed with status 4/u);
-  repo.save({ nothing: "" });
-  const none = await run(repo, env);
-  assert.equal(none.status, 0, none.output);
-  assert.equal(none.given, null);
-});
-
-test("Rust: a night takes up where the last one stopped", async (t) => {
-  const { repo, env } = rust(t, "3");
-  const { env: nightly, sent } = await issues(t, []);
-  repo.save({ hang: "" });
-  const first = await run(repo, { ...env, ...nightly, MINUTES: "0.02" });
-  assert.match(first.summary, /3 mutants tonight, and 3 of 4/u, first.output);
-  rmSync(join(repo.cwd, "hang"));
-  const second = await run(repo, { ...env, ...nightly });
-  assert.match(second.summary, /1 mutant tonight, and 4 of 4/u);
-  assert.match(second.summary, /Score so far: 75%/u);
-  assert.equal(sent.length, 1);
-});
-
-test("a night whose report failed is followed by one that reports", async (t) => {
-  let working = false;
-  const { env, sent } = await issues(t, [], () => working);
-  const repo = repository(t);
-  repo.save({ "events.jsonl": saw({ Survived: 1 }) });
-  const failed = await run(repo, env);
-  assert.notEqual(failed.status, 0);
-  assert.match(failed.output, /GitHub answered 503/u);
-  working = true;
-  assert.equal((await run(repo, env)).status, 0);
-  assert.equal(sent.length, 1);
-  assert.equal((await run(repo, env)).given, null);
 });
 
 test("Kotlin: a file's classes are found, with its package and the class of its functions", () => {
@@ -601,20 +489,17 @@ const pitestReport = (...mutations) =>
 
 test("Kotlin: a Pitest report gives each mutant's place, change and status", () => {
   const [found] = mutantsIn(pitestReport(mutation("NO_COVERAGE", 7)));
-  const { key, ...rest } = found;
-  assert.deepEqual(rest, {
+  assert.deepEqual(found, {
     status: "NoCoverage",
     source: "a.b.File.kt",
     line: 7,
     change: "removed call to 'a' in <init>",
   });
-  assert.equal(key.length, 20);
   assert.throws(() => mutantsIn(pitestReport(mutation("NEW", 7))), /NEW/u);
 });
 
 const GRADLE = `#!/bin/sh
 echo "$PITEST_CLASSES" > classes
-[ -f hang ] && sleep 60
 [ -f report.xml ] && cp report.xml "$PITEST_REPORT/mutations.xml"
 exit 0
 `;
@@ -647,25 +532,25 @@ test("Kotlin: only mutants on changed lines count for a pull request", async (t)
   assert.match(failed.summary, /`core\/src\/main\/kotlin\/a\/b\/File\.kt:3`/u);
 });
 
-test("Kotlin: a run that ends early or finds no mutant does not fail", async (t) => {
+test("Kotlin: a change without a mutant passes", async (t) => {
   const { repo, env } = kotlin(t);
-  assert.match((await run(repo, env)).summary, /nothing to mutate/u);
-  repo.save({ hang: "" });
-  const stopped = await run(repo, { ...env, MINUTES: "0.02" });
-  assert.equal(stopped.status, 0, stopped.output);
-  assert.match(stopped.output, /^::warning title=Mutation tests::/mu);
+  const result = await run(repo, env);
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.summary, /nothing to mutate/u);
 });
 
-test("Kotlin: a night tests everything", async (t) => {
+test("Kotlin: a night tests the classes in half of the files", async (t) => {
   const { env: nightly, sent } = await issues(t, []);
   const { repo, env } = kotlin(
     t,
     mutation("SURVIVED", 2),
     mutation("KILLED", 3),
   );
+  repo.commit({ "core/src/main/kotlin/a/b/Other.kt": "package a.b\n" });
   const result = await run(repo, { ...env, ...nightly });
   assert.equal(result.status, 0, result.output);
-  assert.match(result.summary, /Score so far: 50%/u);
-  assert.equal(readFileSync(join(repo.cwd, "classes"), "utf8"), "\n");
+  assert.match(result.summary, /Score: 50%/u);
+  const classes = readFileSync(join(repo.cwd, "classes"), "utf8");
+  assert.notEqual(classes.includes("FileKt"), classes.includes("OtherKt"));
   assert.equal(sent.length, 1);
 });

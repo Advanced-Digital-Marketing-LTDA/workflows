@@ -1,14 +1,12 @@
-// Runs the repository's own StrykerJS for a limited time.
+// Runs the repository's own StrykerJS on a random sample of the mutants.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { TIMEOUT, wasStopped } from "./limit.mjs";
-import { readEvents } from "./live-results.mjs";
 
 const STRYKER = "node_modules/@stryker-mutator/core/bin/stryker.js";
-const REPORTER = fileURLToPath(new URL("./live-results.mjs", import.meta.url));
+const SAMPLER = fileURLToPath(new URL("./sampler.mjs", import.meta.url));
 
 /** Stryker reads file names as globs, so brackets, as in SvelteKit's [id] folders, are matched literally. */
 export const literal = (path) => path.replace(/[[\]]/gu, "[$&]");
@@ -20,62 +18,58 @@ export async function readConfig(path) {
     : (await import(pathToFileURL(full).href)).default;
 }
 
-/** The time limit an action was given, in seconds. */
-export function secondsFrom(minutes) {
+/** The time a run should take, in milliseconds. */
+export function millisecondsFrom(minutes) {
   if (!(Number(minutes) > 0))
     throw new Error(`minutes must be a number above 0, not "${minutes}".`);
-  return Number(minutes) * 60;
+  return Number(minutes) * 60_000;
 }
 
 /**
- * Runs Stryker until it ends or the time is up.
- * @param options what shared/live-results.mjs runs: only mutants on these `lines`, and none already `done`
- * @returns the events of shared/live-results.mjs, and whether Stryker finished in time
+ * Runs Stryker to its end.
+ * @param wish what shared/sampler.mjs keeps: mutants on these `lines`, and a `share` of them or as many as should be done
+ * by the `deadline`
+ * @returns Stryker's report, and how many mutants were `chosen` of the `total`
  */
-export function runStryker(config, seconds, options = {}) {
+export function runStryker(config, wish) {
   if (!existsSync(STRYKER))
     throw new Error(
       `${STRYKER} is missing. Install the project's packages before this step.`,
     );
   const folder = mkdtempSync(join(tmpdir(), "stryker-run-"));
-  const configFile = join(folder, "stryker.config.json");
-  const optionsFile = join(folder, "options.json");
-  const eventsFile = join(folder, "events.jsonl");
+  const file = (name) => join(folder, name);
   writeFileSync(
-    configFile,
+    file("stryker.config.json"),
     JSON.stringify({
       ...config,
-      plugins: [...(config.plugins ?? ["@stryker-mutator/*"]), REPORTER],
-      reporters: [...config.reporters, "live-results"],
+      incremental: false,
+      plugins: [...(config.plugins ?? ["@stryker-mutator/*"]), SAMPLER],
+      reporters: ["clear-text", "json", "sampler"],
+      clearTextReporter: { reportTests: false, reportMutants: false },
+      jsonReporter: { fileName: file("report.json") },
+      thresholds: { high: 100, low: 100, break: null },
     }),
   );
-  writeFileSync(optionsFile, JSON.stringify(options));
-  writeFileSync(eventsFile, "");
-  // `timeout` puts Stryker and its test runners in a process group of their own and ends them together.
+  writeFileSync(file("wish.json"), JSON.stringify(wish));
   const run = spawnSync(
-    TIMEOUT,
-    [
-      "--kill-after=10",
-      String(seconds),
-      process.execPath,
-      STRYKER,
-      "run",
-      configFile,
-    ],
+    process.execPath,
+    [STRYKER, "run", file("stryker.config.json")],
     {
       stdio: "inherit",
       env: {
         ...process.env,
-        LIVE_EVENTS: eventsFile,
-        LIVE_OPTIONS: optionsFile,
+        SAMPLE_WISH: file("wish.json"),
+        SAMPLE_RESULT: file("sample.json"),
       },
     },
   );
   if (run.error) throw run.error;
-  const finished = !wasStopped(run);
-  if (finished && run.status !== 0)
+  if (run.status !== 0)
     throw new Error(
       `Stryker failed with ${run.signal ?? `status ${run.status}`}.`,
     );
-  return { events: readEvents(readFileSync(eventsFile, "utf8")), finished };
+  for (const name of ["report.json", "sample.json"])
+    if (!existsSync(file(name))) throw new Error(`Stryker wrote no ${name}.`);
+  const read = (name) => JSON.parse(readFileSync(file(name), "utf8"));
+  return { report: read("report.json"), ...read("sample.json") };
 }

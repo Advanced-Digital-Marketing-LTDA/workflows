@@ -24,38 +24,18 @@ export function patternsFor(lines) {
   );
 }
 
-/** The repository's own Stryker config, narrowed to these patterns. */
-export function limited(config, patterns) {
-  return {
-    ...config,
-    mutate: patterns ?? config.mutate,
-    incremental: false,
-    reporters: [],
-    thresholds: { high: 100, low: 0, break: null },
-  };
-}
-
-/** Tests mutants until all are done or the time is up. */
-function test(config, options, seconds) {
-  const { events, finished } = runStryker(config, seconds, options);
-  const plan = events.find(({ type }) => type === "plan");
-  if (!plan && finished)
-    throw new Error(
-      "Stryker ended without a plan, so its results prove nothing.",
-    );
-  return {
-    plan,
-    results: events
-      .filter(({ type }) => type === "result")
-      .map(({ key, status, file, line, mutatorName, replacement }) => ({
-        key,
-        status,
-        file,
-        line,
-        change: `${mutatorName}, replaced with ${code(replacement)}`,
-      })),
-    finished,
-  };
+/** Tests a sample of the mutants. */
+function test(config, wish) {
+  const { report, chosen, total } = runStryker(config, wish);
+  const results = Object.entries(report.files).flatMap(([file, { mutants }]) =>
+    mutants.map(({ status, location, mutatorName, replacement }) => ({
+      status,
+      file,
+      line: location.start.line,
+      change: `${mutatorName}, replaced with ${code(replacement)}`,
+    })),
+  );
+  return { results, chosen, total };
 }
 
 /** The tests to run when the whole suite takes too long. */
@@ -82,7 +62,8 @@ export async function withStryker(env) {
     );
   return {
     goal: config.thresholds?.break ?? null,
-    changed(seconds) {
+    changed(milliseconds) {
+      const deadline = Date.now() + milliseconds;
       const lines = Object.fromEntries(
         changesSince(
           env.BASE,
@@ -93,13 +74,13 @@ export async function withStryker(env) {
       if (Object.keys(lines).length === 0) return undefined;
       return test(
         {
-          ...limited(config, patternsFor(lines)),
+          ...config,
+          mutate: patternsFor(lines),
           ...(env.TESTS && { testFiles: testsFor(lines, env) }),
         },
-        { lines },
-        seconds,
+        { lines, deadline },
       );
     },
-    nightly: (done, seconds) => test(limited(config), { done }, seconds),
+    nightly: (share) => test(config, { share }),
   };
 }
