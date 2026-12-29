@@ -280,47 +280,39 @@ test("the repository's config keeps its settings and exclusions, and loses what 
     testRunner: "vitest",
     ignoreStatic: true,
     concurrency: 1,
-    incremental: true,
     coverageAnalysis: "off",
     mutate: ["src/**/*.ts", "!src/gen/**"],
-    thresholds: { high: 90, low: 80, break: 80 },
   };
   const {
     testRunner,
     ignoreStatic,
     concurrency,
-    incremental,
     coverageAnalysis,
     disableBail,
     mutate,
     testFiles,
-    thresholds,
-  } = narrowed(own, ["src/[id]/a.test.ts"], ["src/a.ts:1-3"], "r.json");
+  } = narrowed(own, ["src/[id]/a.test.ts"], ["src/a.ts:1-3"]);
   assert.deepEqual(
     {
       testRunner,
       ignoreStatic,
       concurrency,
-      incremental,
       coverageAnalysis,
       disableBail,
       mutate,
       testFiles,
-      broken: thresholds.break,
     },
     {
       testRunner: "vitest",
       ignoreStatic: true,
       concurrency: 1,
-      incremental: false,
       coverageAnalysis: "perTest",
       disableBail: true,
       mutate: ["src/a.ts:1-3", "!src/gen/**"],
       testFiles: ["src/[[]id[]]/a.test.ts"],
-      broken: null,
     },
   );
-  assert.deepEqual(narrowed({}, [], ["a.ts"], "r.json").mutate, ["a.ts"]);
+  assert.deepEqual(narrowed({}, [], ["a.ts"]).mutate, ["a.ts"]);
 });
 
 test("a sample stays inside the file, spreads over it and takes short or bracketed files whole", () => {
@@ -397,6 +389,9 @@ writeFileSync("given.json", JSON.stringify([...rounds, { ...config, texts: confi
 if (existsSync("fail")) process.exit(1);
 const report = ["prepared-" + (rounds.length + 1) + ".json", "prepared.json"].find((name) => existsSync(name));
 if (report) copyFileSync(report, config.jsonReporter.fileName);
+const sample = "sample-" + (rounds.length + 1) + ".json";
+if (existsSync(sample)) copyFileSync(sample, process.env.SAMPLE_RESULT);
+else writeFileSync(process.env.SAMPLE_RESULT, '{"chosen":999,"total":999}');
 `;
 
 /** A real repository: `before` is the base commit, `after` the change, and `later` is committed on the base branch afterwards. */
@@ -459,6 +454,7 @@ function run({ root, cwd, project, base, save }, prepared, env = {}) {
       BASE: base,
       TESTS: "src/**/*.test.ts",
       CONFIG: "stryker.config.mjs",
+      MINUTES: "5",
       PROJECT_PATH: project,
       GITHUB_STEP_SUMMARY: summary,
       ...env,
@@ -585,6 +581,8 @@ test("only the code that changed tests import is mutated, with other tests left 
   const done = run(repo, report([]));
   assert.equal(done.status, 0, done.stderr);
   assert.deepEqual(done.given[0].testFiles, ["src/r/y.test.ts"]);
+  assert.equal(done.given[0].incremental, false);
+  assert.equal(done.given[0].thresholds.break, null);
   assert.deepEqual(done.given[0].mutate, [
     "src/b.ts",
     "src/lib/c.js",
@@ -649,6 +647,8 @@ test("the command refuses bad settings", (t) => {
   for (const env of [
     { TESTS: "" },
     { CONFIG: "missing.mjs" },
+    { MINUTES: "0" },
+    { MINUTES: "soon" },
     { BASE: "" },
     { BASE: "missing" },
     { BASE: "--help" },
@@ -771,4 +771,40 @@ test("the command fails when a test goes missing in the second round", (t) => {
     "prepared-2.json": JSON.stringify(onlyFirstKills("renamed")),
   });
   assert.match(run(repo).stderr, /judged 0 test\(s\) instead of 1/u);
+});
+
+test("a test that detects nothing in only a sample of the mutants is unproven, with a warning", (t) => {
+  const repo = repository(t, weakened);
+  repo.save({ "sample-2.json": '{"chosen":20,"total":90}' });
+  const result = run(repo, onlyFirstKills());
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.summary, /0 detect nothing, .* 1 unproven/u);
+  assert.match(result.stdout, /^::warning title=Verify tests::/mu);
+});
+
+test("a test that runs fifty mutants of a sample and detects none fails", (t) => {
+  const verdict = (count) => {
+    const repo = repository(t, weakened);
+    const many = onlyFirstKills();
+    many.files["src/x.ts"].mutants.push(
+      ...Array.from({ length: count - 1 }, () => mutant("Survived", ["b"])),
+    );
+    repo.save({ "sample-2.json": '{"chosen":60,"total":90}' });
+    return run(repo, many).status;
+  };
+  assert.deepEqual([verdict(49), verdict(50)], [0, 1]);
+});
+
+test("a run that tested more mutants than were chosen is refused", (t) => {
+  const repo = repository(t, weakened);
+  repo.save({ "sample-1.json": '{"chosen":0,"total":90}' });
+  const result = run(repo, onlyFirstKills());
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /does not fit this version of Stryker/u);
+});
+
+test("a sample in the first round alone leaves the verdict to the second", (t) => {
+  const repo = repository(t, weakened);
+  repo.save({ "sample-1.json": '{"chosen":20,"total":90}' });
+  assert.equal(run(repo, onlyFirstKills()).status, 1);
 });
