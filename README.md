@@ -85,6 +85,12 @@ The [`verify-tests`](verify-tests/action.yml) action fails a pull request when a
 it imports but detects no fault planted in it. It uses the repository's own StrykerJS and needs no secrets. See
 [`docs/verify-tests.md`](docs/verify-tests.md) for setup and limits.
 
+## Mutation tests
+
+The [`mutation-tests`](mutation-tests/action.yml) action runs StrykerJS or Pitest on a random sample: about 5 minutes of the
+TypeScript or JavaScript lines a pull request changes, all changed Kotlin lines, or half of all the code every night. See
+[`docs/mutation-tests.md`](docs/mutation-tests.md) for setup and limits.
+
 ## Coveralls
 
 The existing `.github/workflows/coveralls.yml` remains available separately.
