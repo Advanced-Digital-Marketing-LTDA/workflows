@@ -9,7 +9,7 @@ import tempfile
 import gate
 import pytest
 import verdict
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 from test_gate import names, records
 
@@ -28,16 +28,21 @@ def uploads(draw, record):
     return made
 
 
+def fill(folder, record, texts):
+    """Puts the plan and these evidence.json texts in the folder. None stands for an upload without the file."""
+    (folder / "plan.json").write_text(json.dumps(record[0]), encoding="utf8")
+    (folder / "evidence").mkdir()
+    for at, text in enumerate(texts):
+        (folder / "evidence" / str(at)).mkdir()
+        if text is not None:
+            (folder / "evidence" / str(at) / "evidence.json").write_text(text, encoding="utf8")
+    return folder
+
+
 def conclude(record, texts):
-    """The exit code and summary for these evidence.json texts. None stands for an upload without the file."""
+    """The exit code and summary for these evidence.json texts."""
     with tempfile.TemporaryDirectory() as name:
-        folder = pathlib.Path(name)
-        (folder / "plan.json").write_text(json.dumps(record[0]), encoding="utf8")
-        (folder / "evidence").mkdir()
-        for at, text in enumerate(texts):
-            (folder / "evidence" / str(at)).mkdir()
-            if text is not None:
-                (folder / "evidence" / str(at) / "evidence.json").write_text(text, encoding="utf8")
+        folder = fill(pathlib.Path(name), record, texts)
         code = verdict.conclude(folder, record[4])
         return code, json.loads((folder / "output" / "summary.json").read_text(encoding="utf8"))
 
@@ -103,10 +108,27 @@ def test_the_verdict_agrees_with_the_validator(record, data, status):
     assert code == gate.EXIT[made["status"]]
 
 
-def test_the_command_fails_and_writes_the_page_when_there_is_no_evidence(tmp_path):
-    (tmp_path / "evidence").mkdir()
-    page = tmp_path / "page.md"
-    command = [sys.executable, "-B", verdict.__file__]
-    done = subprocess.run(command, cwd=tmp_path, env={"GITHUB_STEP_SUMMARY": str(page)}, capture_output=True)
-    assert done.returncode == gate.EXIT["INCOMPLETE"]
-    assert page.read_text(encoding="utf8") == (tmp_path / "output" / "summary.md").read_text(encoding="utf8")
+def command(record, texts, before):
+    """Runs the command as a job does, and returns its exit code and status after checking what it published."""
+    with tempfile.TemporaryDirectory() as name:
+        folder = fill(pathlib.Path(name), record, texts)
+        page = folder / "page.md"
+        page.write_text(before, encoding="utf8")
+        done = subprocess.run([sys.executable, "-B", verdict.__file__], cwd=folder,
+                              env={"GITHUB_STEP_SUMMARY": str(page)}, capture_output=True)
+        made = json.loads((folder / "output" / "summary.json").read_text(encoding="utf8"))
+        text = (folder / "output" / "summary.md").read_text(encoding="utf8")
+        assert page.read_text(encoding="utf8") == before + text
+        assert made["status"] in text
+        assert done.returncode == gate.EXIT[made["status"]]
+        return done.returncode, made["status"]
+
+
+@settings(max_examples=25)
+@given(record=records(), data=st.data(), before=st.text("abc\n"))
+def test_the_command_passes_whole_evidence_and_stops_when_any_is_lost(record, data, before):
+    texts = [json.dumps(upload) for upload in uploads(data.draw, record)]
+    lost = data.draw(st.sets(st.integers(0, len(texts) - 1), min_size=1))
+    assert command(record, texts, before) == (gate.EXIT["PASS"], "PASS")
+    kept = [None if at in lost else text for at, text in enumerate(texts)]
+    assert command(record, kept, before) == (gate.EXIT["INCOMPLETE"], "INCOMPLETE")
