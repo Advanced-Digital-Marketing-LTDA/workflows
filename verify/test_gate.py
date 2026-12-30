@@ -2,8 +2,6 @@
 import copy
 import datetime
 import json
-import pathlib
-import tempfile
 
 import gate
 import plan as planner
@@ -352,15 +350,13 @@ def test_junk_in_the_evidence_never_passes_or_crashes(record, data, junk):
 @given(record=records(), data=st.data())
 def test_the_exit_code_is_zero_only_for_a_pass(record, data):
     data.draw(st.sampled_from(record[1]["tests"]))["status"] = data.draw(st.sampled_from(gate.STATUSES))
-    with tempfile.TemporaryDirectory() as folder:
-        paths = [pathlib.Path(folder, f"{at}.json") for at in range(4)]
-        for path, document in zip(paths, record):
-            path.write_text(json.dumps(document), encoding="utf8")
-        assert gate.main(paths, record[4]) == {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}[gate.judge(*record)[0]]
-        assert gate.main(paths[:3], record[4]) == 2
-        damaged = json.dumps(record[0])[:-1] + data.draw(st.sampled_from(["", ', "stage": "pr"}']))
-        paths[0].write_text(damaged, encoding="utf8")
-        assert gate.main(paths, record[4]) == 2
+    parts = dict(zip(("plan", "executed", "faults", "mutation"), record))
+    whole = json.dumps(parts)
+    assert gate.main(whole, record[4]) == {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}[gate.judge(*record)[0]]
+    key = data.draw(st.sampled_from(sorted(parts)))
+    assert gate.main(json.dumps({name: part for name, part in parts.items() if name != key}), record[4]) == 2
+    assert gate.main(whole[:data.draw(st.integers(0, len(whole) - 1))], record[4]) == 2
+    assert gate.main(f'{whole[:-1]}, "{key}": {json.dumps(parts[key])}}}', record[4]) == 2
 
 
 @st.composite
