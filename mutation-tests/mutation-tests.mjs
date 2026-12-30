@@ -1,6 +1,6 @@
 // Runs mutation tests on a random sample: of the lines a pull request changes, small enough for a few minutes, or of half
 // of all the code. Setup and limits: docs/mutation-tests.md.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { millisecondsFrom } from "../shared/stryker.mjs";
 import { code } from "./text.mjs";
@@ -63,10 +63,30 @@ function outcome({ results, chosen, total, files }, result, goal) {
   ];
 }
 
+/**
+ * What the validator in verify/gate.py reads: every mutant tested, and how many there were to choose from. When changed
+ * files were left out, that number is unknown, so it is null and the validator does not accept it.
+ */
+export function evidence({ results, chosen, total, files }) {
+  return {
+    total: files && files.tested < files.all ? null : total,
+    chosen,
+    results: results.map(({ status, file, line, change }, at) => ({
+      id: `${at + 1} ${file}:${line} ${change}`,
+      status,
+    })),
+  };
+}
+
+function record(tested, { EVIDENCE }) {
+  if (EVIDENCE) writeFileSync(EVIDENCE, JSON.stringify(evidence(tested)));
+}
+
 function changed(tool, milliseconds, env) {
   const { goal } = tool;
   const heading = ["## Mutation tests on changed lines", ""];
   const tested = tool.changed(milliseconds);
+  record(tested ?? { results: [], chosen: 0, total: 0 }, env);
   const { files } = tested ?? {};
   if (tested?.total === 0 && files?.tested < files?.all) {
     const reason = `The first ${files.tested} of ${files.all} changed files have nothing to mutate, and there was no time for the others.`;
@@ -133,6 +153,7 @@ export async function report(env, body) {
 async function nightly(tool, env) {
   const { goal } = tool;
   const tested = tool.nightly(NIGHTLY_SHARE);
+  record(tested, env);
   const result = score(tested.results);
   if (result === undefined)
     throw new Error("No mutant could be tested, so this night proves nothing.");
