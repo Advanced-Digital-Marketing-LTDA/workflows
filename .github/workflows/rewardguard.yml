@@ -148,7 +148,7 @@ jobs:
           package-manager-cache: false # setup-node's auto npm cache fails on repos without a root lockfile
       # Published RewardGuard release, pinned to its commit.
       - name: Run test suites (no secrets)
-        uses: Advanced-Digital-Marketing-LTDA/RewardGuard@b7085a3901b64bffb5b083ff044a9f490dd50acd # v0.3.2
+        uses: Advanced-Digital-Marketing-LTDA/RewardGuard@71fe4b5e1cb66a541110f98ddbe9290a3f357a1e # v0.3.3
         with:
           mode: tests
           base: ${{ needs.rewardguard-base.outputs.base }}
@@ -185,7 +185,7 @@ jobs:
       # Same tested immutable candidate as tests; promotion verifies actual release.
       - name: Judge the diff
         id: judge
-        uses: Advanced-Digital-Marketing-LTDA/RewardGuard@b7085a3901b64bffb5b083ff044a9f490dd50acd # v0.3.2
+        uses: Advanced-Digital-Marketing-LTDA/RewardGuard@71fe4b5e1cb66a541110f98ddbe9290a3f357a1e # v0.3.3
         with:
           mode: check
           base: ${{ needs.rewardguard-base.outputs.base }}
