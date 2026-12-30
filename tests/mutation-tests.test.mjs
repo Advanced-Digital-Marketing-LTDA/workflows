@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { score } from "../mutation-tests/mutation-tests.mjs";
+import { evidence, score } from "../mutation-tests/mutation-tests.mjs";
 import { classesIn, mutantsIn } from "../mutation-tests/with-pitest.mjs";
 import {
   fewFiles,
@@ -227,6 +227,45 @@ test("the score counts timeouts as detected, and leaves out what could not run",
   assert.equal(score(results(all)), 70);
   assert.equal(score(results({ NoCoverage: 3 })), 0);
   assert.equal(score(results({ RuntimeError: 3 })), undefined);
+});
+
+const STATUSES = [
+  "Killed",
+  "Timeout",
+  "Survived",
+  "NoCoverage",
+  "RuntimeError",
+  "CompileError",
+];
+const randomCounts = (random) =>
+  Object.fromEntries(
+    STATUSES.map((status) => [status, Math.floor(random() * 4)]),
+  );
+
+test("the evidence names every tested mutant once, with its own status, and never hides untested files", () => {
+  const random = numbers();
+  for (let run = 0; run < 200; run += 1) {
+    const mutants = shuffle(results(randomCounts(random)), random).map(
+      ({ status }) => ({ status, file: "a.ts", line: 1, change: "same" }),
+    );
+    const chosen = mutants.length;
+    const total = chosen + Math.floor(random() * 5);
+    const all = 1 + Math.floor(random() * 5);
+    const tested = Math.ceil(random() * all);
+    const written = evidence({
+      results: mutants,
+      chosen,
+      total,
+      files: { tested, all },
+    });
+    assert.equal(new Set(written.results.map(({ id }) => id)).size, chosen);
+    assert.deepEqual(
+      written.results.map(({ status }) => status),
+      mutants.map(({ status }) => status),
+    );
+    assert.equal(written.chosen, chosen);
+    assert.equal(written.total, tested < all ? null : total);
+  }
 });
 
 /** Stands in for Stryker: records its config and options, and reports the events the test prepared. */
@@ -483,6 +522,33 @@ test("with a test glob, more files follow until something is mutated or half the
     short.summary,
     /Tested 4 of 9 mutants in 10 of 24 changed files, chosen at random/u,
   );
+});
+
+test("asking for evidence changes no outcome, and a run that fails leaves none", async (t) => {
+  const random = numbers();
+  const repo = repository(t);
+  const file = join(repo.cwd, "evidence.json");
+  for (let round = 0; round < 6; round += 1) {
+    const counts = randomCounts(random);
+    const size = results(counts).length;
+    const total = size + Math.floor(random() * 5);
+    repo.save({ "run.json": saw(counts, total) });
+    rmSync(file, { force: true });
+    const without = await run(repo);
+    assert.equal(existsSync(file), false);
+    const asked = await run(repo, { EVIDENCE: file });
+    assert.deepEqual(
+      [asked.status, asked.summary],
+      [without.status, without.summary],
+    );
+    const written = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual([written.chosen, written.total], [size, total]);
+    assert.equal(score(written.results), score(results(counts)));
+  }
+  rmSync(file);
+  repo.save({ fail: "" });
+  assert.notEqual((await run(repo, { EVIDENCE: file })).status, 0);
+  assert.equal(existsSync(file), false);
 });
 
 test("the command fails when Stryker fails or writes no report", async (t) => {
