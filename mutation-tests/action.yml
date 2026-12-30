@@ -33,6 +33,9 @@ inputs:
     description: For changed with stryker, about how long to test, in minutes. It sets the size of the sample.
     required: false
     default: "5"
+  evidence:
+    description: File to write every tested mutant and its result to, as JSON for verify/gate.py. The score and the outcome stay the same.
+    required: false
 runs:
   using: composite
   steps:
@@ -47,6 +50,7 @@ runs:
         PACKAGE: ${{ inputs.package }}
         GOAL: ${{ inputs.goal }}
         MINUTES: ${{ inputs.minutes }}
+        EVIDENCE: ${{ inputs.evidence }}
         SCOPE: ${{ inputs.working-directory == '.' && '' || format('{0}/', inputs.working-directory) }}${{ inputs.package || inputs.config }}
         TOKEN: ${{ inputs.mode == 'nightly' && github.token || '' }}
         SCRIPT: ${{ github.action_path }}/mutation-tests.mjs
