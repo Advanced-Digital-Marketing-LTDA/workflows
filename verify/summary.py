@@ -10,8 +10,8 @@ def summarize(plan, executed, mutation, status, details, checks):
     return {
         **{key: plan[key] for key in ("service", "repo", "run", "attempt", "base", "head", "revision", "stage", "policy_version")},
         "status": status, "checks": checks, "details": details,
-        "tests": {"planned": len(plan["tests"]), "completed": len(names & set(plan["tests"])),
-                  "missing": sorted(set(plan["tests"]) - names), **{key: ran[key] for key in sorted(ran)}},
+        "tests": {**{key: ran[key] for key in sorted(ran)}, "planned": len(plan["tests"]),
+                  "completed": len(names & set(plan["tests"])), "missing": sorted(set(plan["tests"]) - names)},
         "retried": sorted({row["id"] for row in executed["tests"] if row["attempt"] != 1}),
         "mutation": {"planned": plan["mutants"], "found": mutation["total"], "tested": mutation["chosen"], **scores(mutation["results"])},
         "seconds": (max((job["finished"] for job in executed["jobs"]), default=plan["created"]) - plan["created"]) // 1000,
