@@ -38,7 +38,7 @@ def conclude(record, texts):
             (folder / "evidence" / str(at)).mkdir()
             if text is not None:
                 (folder / "evidence" / str(at) / "evidence.json").write_text(text, encoding="utf8")
-        code = verdict.conclude(folder / "plan.json", folder / "evidence", folder / "output", record[4])
+        code = verdict.conclude(folder, record[4])
         return code, json.loads((folder / "output" / "summary.json").read_text(encoding="utf8"))
 
 
@@ -106,7 +106,7 @@ def test_the_verdict_agrees_with_the_validator(record, data, status):
 def test_the_command_fails_and_writes_the_page_when_there_is_no_evidence(tmp_path):
     (tmp_path / "evidence").mkdir()
     page = tmp_path / "page.md"
-    command = [sys.executable, verdict.__file__, tmp_path / "plan.json", tmp_path / "evidence", tmp_path / "output"]
-    done = subprocess.run(command, env={"GITHUB_STEP_SUMMARY": str(page)}, capture_output=True)
+    command = [sys.executable, "-B", verdict.__file__]
+    done = subprocess.run(command, cwd=tmp_path, env={"GITHUB_STEP_SUMMARY": str(page)}, capture_output=True)
     assert done.returncode == gate.EXIT["INCOMPLETE"]
     assert page.read_text(encoding="utf8") == (tmp_path / "output" / "summary.md").read_text(encoding="utf8")

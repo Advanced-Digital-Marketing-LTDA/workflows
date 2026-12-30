@@ -1,7 +1,7 @@
 """Joins the evidence of every job, judges it and writes the summary. Run it only in a trusted job.
 
-Usage: verdict.py plan.json evidence-folder output-folder. Each folder in the evidence folder is one job's upload and must
-hold evidence.json, with `job`, and `tests`, `findings`, `faults` and `mutation` when the job has them.
+Run it in a folder with plan.json and evidence/, and it writes output/. Each folder in evidence/ is one job's upload and
+must hold evidence.json, with `job`, and `tests`, `findings`, `faults` and `mutation` when the job has them.
 """
 import datetime
 import json
@@ -9,7 +9,7 @@ import os
 import pathlib
 import sys
 
-from gate import EXIT, judge, read
+from gate import EXIT, judge, parse
 from summary import render, summarize
 
 NO_MUTATION = {"total": None, "chosen": 0, "results": []}
@@ -30,13 +30,15 @@ def join(documents):
     return {"jobs": jobs, "tests": tests, "findings": findings}, faults, mutation
 
 
-def conclude(plan_path, evidence, output, now):
+def conclude(folder, now):
     """Writes the joined record, summary.json and summary.md, and returns the exit code."""
+    output = folder / "output"
     output.mkdir(parents=True, exist_ok=True)
     result = {"status": "INCOMPLETE"}
     try:
-        plan = read(plan_path)
-        executed, faults, mutation = join([read(folder / "evidence.json") for folder in sorted(evidence.iterdir())])
+        plan = parse((folder / "plan.json").read_text(encoding="utf8"))
+        uploads = [upload / "evidence.json" for upload in sorted((folder / "evidence").iterdir())]
+        executed, faults, mutation = join([parse(upload.read_text(encoding="utf8")) for upload in uploads])
         for name, document in (("executed", executed), ("faults", faults), ("mutation", mutation)):
             (output / f"{name}.json").write_text(json.dumps(document), encoding="utf8")
         result = summarize(plan, executed, mutation, *judge(plan, executed, faults, mutation, now))
@@ -51,9 +53,9 @@ def conclude(plan_path, evidence, output, now):
 
 
 if __name__ == "__main__":
-    plan_file, evidence_folder, output_folder = map(pathlib.Path, sys.argv[1:])
-    code = conclude(plan_file, evidence_folder, output_folder, int(datetime.datetime.now(datetime.UTC).timestamp() * 1000))
+    here = pathlib.Path.cwd()
+    code = conclude(here, int(datetime.datetime.now(datetime.UTC).timestamp() * 1000))
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as page:
-            page.write((output_folder / "summary.md").read_text(encoding="utf8"))
+            page.write((here / "output" / "summary.md").read_text(encoding="utf8"))
     sys.exit(code)
