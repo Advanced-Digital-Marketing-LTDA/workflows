@@ -161,19 +161,27 @@ def judge_inventory(check, plan, executed, excluded, verdict):
         judge_row(check, row, windows.get((row["job"], row["shard"])), excluded, verdict)
 
 
+def answers(rows):
+    """Every status that each test reported, so a repeated row cannot hide an earlier one."""
+    found = {}
+    for row in rows:
+        found.setdefault(row["id"], []).append(row["status"])
+    return found
+
+
 def judge_tests(check, names, plan, executed, excluded, verdict):
     """The tests that prove one check all passed. A check whose tests are all excluded proves nothing."""
     wanted = unique(names, f"tests of {check}")
     if not wanted - excluded:
         verdict.incomplete(check, "no test proves this check")
-    status = {row["id"]: row["status"] for row in executed["tests"]}
+    found = answers(executed["tests"])
     for name in sorted(wanted - excluded):
         if name not in plan["tests"]:
             verdict.incomplete(check, f"not planned: {name}")
-        if status.get(name) == "fail":
+        if found.get(name) == ["fail"]:
             verdict.fail(check, f"failed: {name}")
-        elif status.get(name) != "pass":
-            verdict.incomplete(check, f"did not pass: {name}")
+        elif found.get(name) != ["pass"]:
+            verdict.incomplete(check, f"did not pass exactly once: {name}")
 
 
 def judge_faults(check, plan, faults, verdict):
@@ -191,13 +199,13 @@ def judge_faults(check, plan, faults, verdict):
         wanted = planned.get(row["id"], set())
         if not wanted:
             verdict.incomplete(check, f"no test is meant to catch {row['id']}")
-        broken, restored = ({test["id"]: test["status"] for test in row[key]} for key in ("broken", "restored"))
+        broken, restored = answers(row["broken"]), answers(row["restored"])
         for test in sorted(wanted):
-            if broken.get(test) == "pass":
+            if broken.get(test) == ["pass"]:
                 verdict.fail(check, f"{test} did not catch {row['id']}")
-            elif broken.get(test) != "fail":
-                verdict.incomplete(check, f"{test} gave no answer on {row['id']}")
-            if restored.get(test) != "pass":
+            elif broken.get(test) != ["fail"]:
+                verdict.incomplete(check, f"{test} gave no single answer on {row['id']}")
+            if restored.get(test) != ["pass"]:
                 verdict.incomplete(check, f"{test} did not pass again after {row['id']}")
 
 
@@ -212,7 +220,7 @@ def judge_mutation(check, goal, plan, mutation, verdict):
         verdict.incomplete(check, f"unknown mutant status: {', '.join(sorted(map(str, unknown)))}")
     if mutation["total"] != expected:
         verdict.incomplete(check, f"{mutation['total']} mutants were found and {expected} were planned")
-    if not len(results) == mutation["chosen"] <= mutation["total"]:
+    if not (number(mutation["total"]) and len(results) == mutation["chosen"] <= mutation["total"]):
         verdict.incomplete(check, f"{len(results)} mutants reported, {mutation['chosen']} chosen")
     strict = scores(results)["strict"]
     if expected == 0:

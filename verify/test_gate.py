@@ -123,6 +123,19 @@ def test_a_repeated_row_never_passes(kind, record, data):
     assert gate.judge(*record)[0] == "INCOMPLETE"
 
 
+@pytest.mark.parametrize("kind", ["test", "caught break", "restored test"])
+@given(record=records(), data=st.data(), status=st.sampled_from(gate.STATUSES), inventory=st.booleans())
+def test_a_second_answer_never_hides_the_first(kind, record, data, status, inventory):
+    """Wherever the extra row stands, and also when the plan does not check the inventory."""
+    if not inventory:
+        del record[0]["checks"]["inventory"]
+    record[0]["checks"]["core"]["tests"] = list(record[0]["tests"])
+    rows = rows_of(record, kind)
+    extra = {**data.draw(st.sampled_from(rows)), "status": status}
+    rows.insert(data.draw(st.integers(0, len(rows))), extra)
+    assert gate.judge(*record)[0] != "PASS"
+
+
 @pytest.mark.parametrize("kind", ["test", "fault"])
 @given(record=records(), data=st.data(), other=names)
 def test_a_swapped_row_never_passes(kind, record, data, other):
@@ -292,6 +305,14 @@ def test_mutant_counts_must_match(record, key, change):
     assert gate.judge(*record)[0] == "INCOMPLETE"
 
 
+@given(record=records(), data=st.data(), status=st.sampled_from(gate.STATUSES))
+def test_an_unknown_total_changes_no_other_check(record, data, status):
+    data.draw(st.sampled_from(record[1]["tests"]))["status"] = status
+    before = gate.judge(*record)[2]
+    record[3]["total"] = None
+    assert gate.judge(*record)[2] == {**before, "mutation": "INCOMPLETE"}
+
+
 @given(record=records(), data=st.data(), status=names)
 def test_an_unknown_mutant_status_never_passes(record, data, status):
     data.draw(st.sampled_from(record[3]["results"]))["status"] = status
@@ -429,6 +450,15 @@ def test_a_summary_accounts_for_every_test(record, data):
     assert made["retried"] == sorted(row["id"] for row in record[1]["tests"] if row["attempt"] != 1)
     assert made["mutation"]["strict"] == gate.scores(record[3]["results"])["strict"]
     assert 0 <= made["seconds"] * 1000 <= record[4] - record[0]["created"]
+
+
+@given(record=records(), data=st.data())
+def test_no_status_can_change_the_totals_of_a_summary(record, data):
+    totals = ("planned", "completed", "missing")
+    before = summaries.summarize(record[0], record[1], record[3], *gate.judge(*record))["tests"]
+    data.draw(st.sampled_from(record[1]["tests"]))["status"] = data.draw(st.sampled_from(totals) | names)
+    after = summaries.summarize(record[0], record[1], record[3], *gate.judge(*record))["tests"]
+    assert {key: after[key] for key in totals} == {key: before[key] for key in totals}
 
 
 @given(record=records(), text=st.text("`|\n\r<>[]()a", min_size=1))
