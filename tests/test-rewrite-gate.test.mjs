@@ -168,7 +168,10 @@ test("the gate fails exactly when the new versions miss a fault that the old ver
 test("the gate fails exactly when an old test fails on the new code, and names each one", (t) => {
   for (let round = 0; round < 20; round += 1) {
     const kept = some(FAULTS);
-    const broken = some(["two", "three"]);
+    const broken = Array.from(
+      { length: next(4) },
+      (_, index) => `t${next(1_000_000)}-${index}`,
+    );
     // A test that reaches no product code must still pass on the new code.
     const reaches = next(2) === 1;
     const old = (extra) =>
@@ -192,6 +195,8 @@ test("the gate fails exactly when an old test fails on the new code, and names e
     const done = run(repo);
     const what = JSON.stringify([kept, broken, reaches]) + done.stderr;
     assert.equal(done.status, broken.length ? 1 : 0, what + done.stdout);
+    // What only the failing tests detected is not compared, so it is not listed as missed.
+    assert.deepEqual(done.missed, [], what + done.stdout);
     for (const name of broken)
       assert.match(
         done.stdout,
