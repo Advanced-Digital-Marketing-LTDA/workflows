@@ -764,25 +764,33 @@ test("a sample in the first round alone leaves the verdict to the second", (t) =
 });
 
 test("a glob list takes a path when some line matches it and no ! line does", () => {
-  const parts = ["src", "lib", "db", "a.test.ts", "b.ts"];
+  // What each glob means, stated without a glob matcher.
+  const globs = {
+    "src/**": (parts) => parts.length > 1 && parts[0] === "src",
+    "**/db/*": (parts) => parts.at(-2) === "db",
+    "**/*.test.ts": (parts) => parts.at(-1).endsWith(".test.ts"),
+    "src/lib/*": (parts) =>
+      parts.length === 3 && parts[0] === "src" && parts[1] === "lib",
+    "nothing/**": () => false,
+  };
   let seed = 11;
   const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
-  const globs = ["src/**", "**/db/**", "**/*.test.ts", "lib/*", "nothing/**"];
-  for (let run = 0; run < 300; run += 1) {
-    const path = Array.from(
-      { length: 1 + next(4) },
-      () => parts[next(parts.length)],
-    ).join("/");
-    const some = () => globs.filter(() => next(3) === 0);
+  const pick = (list) => list[next(list.length)];
+  for (let run = 0; run < 500; run += 1) {
+    const parts = [
+      ...Array.from({ length: next(4) }, () => pick(["src", "lib", "db"])),
+      pick(["a.test.ts", "b.ts", "c.js"]),
+    ];
+    const some = () => Object.keys(globs).filter(() => next(3) === 0);
     const [within, out] = [some(), some()];
-    const lines = [...within, ...out.map((glob) => `!${glob}`)].join("\n  ");
+    const lines = [...within, ...out.map((glob) => `!${glob}`)];
+    const any = (list) => list.some((glob) => globs[glob](parts));
     assert.equal(
-      listed(lines)(path),
-      within.some((glob) => listed(glob)(path)) &&
-        !out.some((glob) => listed(glob)(path)),
+      listed(lines.join("\n  "))(parts.join("/")),
+      any(within) && !any(out),
+      `${lines} on ${parts.join("/")}`,
     );
   }
-  assert.equal(listed("")("src/a.ts"), false);
 });
 
 test("where proof is required, an unproven test fails and is run against every mutant", (t) => {
@@ -794,13 +802,21 @@ test("where proof is required, an unproven test fails and is run against every m
     ],
   );
   const repo = repository(t, weakened);
-  for (const [globs, critical] of [
-    ["", false],
-    ["other/**", false],
-    ["src/**", true],
-    ["src/**\n!src/x.test.ts", false],
-    ["**/*.test.ts\n!other/**", true],
-  ]) {
+  // Whether each glob takes src/x.test.ts, stated without a glob matcher.
+  const takes = {
+    "src/**": true,
+    "**/*.test.ts": true,
+    "other/**": false,
+    "**/y.test.ts": false,
+  };
+  let seed = 3;
+  const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 10; round += 1) {
+    const some = () => Object.keys(takes).filter(() => next(3) === 0);
+    const [within, out] = [some(), some()];
+    const globs = [...within, ...out.map((glob) => `!${glob}`)].join("\n");
+    const critical =
+      within.some((glob) => takes[glob]) && !out.some((glob) => takes[glob]);
     const done = run(repo, timedOut, { REQUIRE_PROOF: globs });
     assert.equal(done.status, critical ? 1 : 0, globs + done.stderr);
     assert.equal(done.given[1].wish.share === 1, critical, globs);

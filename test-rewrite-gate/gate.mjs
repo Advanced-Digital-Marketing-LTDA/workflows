@@ -2,9 +2,15 @@
 // runs the old versions of the changed test files, then asks their new versions to detect everything the old ones did.
 // Setup and limits: docs/test-rewrite-gate.md.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, matchesGlob, resolve } from "node:path";
+import { basename, dirname, join, matchesGlob, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { git, startOf } from "../shared/changes.mjs";
 import { withFiles } from "../shared/files.mjs";
@@ -64,7 +70,7 @@ export function rewritten(base, isTest) {
 
 /**
  * The product files these test files reach: what they import, what that imports, and so on. A check often reaches the
- * code it guards through another file.
+ * code it guards through another file, which may be a helper that is not product code itself.
  */
 export function reached(sources, isProduct) {
   const found = new Set();
@@ -72,12 +78,12 @@ export function reached(sources, isProduct) {
   for (let at = 0; at < queue.length; at += 1) {
     const [file, text] = queue[at];
     for (const path of importedFiles(file, text))
-      if (!found.has(path) && isProduct(path)) {
+      if (!found.has(path)) {
         found.add(path);
         queue.push([path, readFileSync(path, "utf8")]);
       }
   }
-  return [...found];
+  return [...found].filter(isProduct);
 }
 
 /** The old tests that fail on the code after the change. Their behaviour changed, so they set no baseline. */
@@ -125,11 +131,15 @@ function detections(config, testFiles, mutate, only) {
   );
 }
 
-/** The mutants in `wanted` that these tests do not detect. */
-function missed(wanted, config, testFiles, mutate) {
-  if (!wanted.length || !testFiles.length) return wanted;
-  const found = detections(config, testFiles, mutate, wanted);
-  return wanted.filter((key) => !found.get(key));
+/** The Stryker config as the base commit has it, so that a change cannot narrow what its own gate plants. */
+async function configAt(commit, path) {
+  const copy = join(dirname(path), `.base-${basename(path)}`);
+  writeFileSync(copy, git("show", `${commit}:./${path}`));
+  try {
+    return await readConfig(copy);
+  } finally {
+    rmSync(copy);
+  }
 }
 
 /**
@@ -170,8 +180,14 @@ export function compare({ before, after }, { config, isTest, isExcluded }) {
   return { detected: detected.length, lost, left };
 }
 
-const oneLine = (text) => String(text).replace(/[\r\n`]+/gu, " ");
-const code = (text) => "`" + oneLine(text) + "`";
+/** Code in Markdown, also when the text holds backticks, as an emptied template literal does. */
+const code = (text) => {
+  const line = String(text).replace(/[\r\n]+/gu, " ");
+  const fence = "`".repeat(
+    1 + Math.max(0, ...(line.match(/`+/gu) ?? []).map((run) => run.length)),
+  );
+  return fence.length === 1 ? `\`${line}\`` : `${fence} ${line} ${fence}`;
+};
 
 function render({ detected, lost, left }) {
   const lines = [
@@ -209,7 +225,7 @@ export async function main(env) {
     console.log("No existing test was changed or removed.");
     return 0;
   }
-  const config = await readConfig(CONFIG);
+  const config = await configAt(startOf(BASE), CONFIG);
   const result = compare(changes, {
     config,
     isTest,

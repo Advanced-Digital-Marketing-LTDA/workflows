@@ -14,7 +14,8 @@ const sampler = new URL("../shared/sampler.mjs", import.meta.url).href;
 
 /**
  * Stands in for Stryker. A line `fault N` in a mutated file is a mutant, and a test file detects it with a line
- * `check NAME N...`, unless the appended hook skips NAME. The real sampler keeps the mutants asked for.
+ * `check NAME N...`, unless the appended hook skips NAME. The config's `skipFaults` plants none of those. The real
+ * sampler keeps the mutants asked for.
  */
 const STRYKER = `
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -30,7 +31,7 @@ for (const path of config.testFiles.map(plain)) {
     if (!skipped.includes(name)) for (const id of ids.trim().split(" ")) detected.add(id);
 }
 const plans = config.mutate.filter((path) => !path.startsWith("!")).map(plain).flatMap((file) =>
-  [...readFileSync(file, "utf8").matchAll(/^fault (\\d+)$/gm)].map(([, id]) => ({
+  [...readFileSync(file, "utf8").matchAll(/^fault (\\d+)$/gm)].filter(([, id]) => !(config.skipFaults ?? []).includes(Number(id))).map(([, id]) => ({
     plan: "Run", netTime: 1, runOptions: {},
     mutant: { fileName: file, mutatorName: "Fault", replacement: id, location: { start: { line: 0, column: 0 }, end: { line: 0, column: 1 } } },
   })));
@@ -146,9 +147,14 @@ test("the gate fails exactly when the new versions miss a fault that the old ver
         .filter(({ kind }) => kind === "changed" || kind === "added")
         .map((file) => file.new),
     );
-    const lost = detected.filter((id) => !still.includes(id));
-    const done = run(repo, { EXCLUDE: "src/helper.ts" });
-    const what = JSON.stringify(files);
+    // Leaving a.ts out must not hide b.ts, which is reached only through it.
+    const left = next(2) ? ["src/helper.ts", "src/a.ts"] : ["src/helper.ts"];
+    const product = left.includes("src/a.ts") ? [4, 5, 6] : FAULTS;
+    const lost = detected.filter(
+      (id) => !still.includes(id) && product.includes(id),
+    );
+    const done = run(repo, { EXCLUDE: left.join("\n") });
+    const what = JSON.stringify([files, left]);
     assert.deepEqual(done.missed, lost, what + done.stderr + done.stdout);
     assert.equal(done.status, lost.length ? 1 : 0, what);
     assert.equal(
@@ -191,14 +197,41 @@ test("an old test file that cannot run fails the gate and leaves the checkout as
   assert.equal(repo.git("status", "--porcelain", "--untracked-files=no"), "");
 });
 
+test("a change that narrows the Stryker config does not narrow what its own gate plants", (t) => {
+  for (let round = 0; round < 8; round += 1) {
+    const kept = some(FAULTS);
+    const dropped = FAULTS.filter((id) => !kept.includes(id));
+    const repo = repository(t, {
+      before: { ...PRODUCT, "src/x.test.ts": testFile(FAULTS) },
+      after: {
+        "src/x.test.ts": testFile(kept),
+        "stryker.config.mjs": `export default { testRunner: "vitest", skipFaults: ${JSON.stringify(dropped)} };`,
+      },
+    });
+    const done = run(repo);
+    assert.deepEqual(done.missed, dropped, done.stderr + done.stdout);
+    assert.equal(done.status, dropped.length ? 1 : 0, done.stderr);
+    // The stand-in Stryker writes runs.log. The gate itself leaves nothing behind.
+    assert.equal(repo.git("status", "--porcelain"), "?? runs.log");
+  }
+});
+
 test("nothing is run when no existing test changed in what it does", (t) => {
   const old = testFile(FAULTS);
-  for (const after of [
-    { "src/new.test.ts": testFile([]) },
-    { "src/a.ts": "fault 1\n" },
-    { "src/x.test.ts": `${old}// why\n\n` },
-    { "src/x.test.ts": `${old}import "./b.js";\n` },
-  ]) {
+  const inert = [
+    () => `// why ${next(1000)}`,
+    () => "",
+    () => `import "./m${next(1000)}.js";`,
+  ];
+  for (let round = 0; round < 12; round += 1) {
+    const edits = Array.from({ length: 1 + next(4) }, () =>
+      inert[next(inert.length)](),
+    );
+    const after = {
+      "src/x.test.ts": `${old}${edits.join("\n")}\n`,
+      ...(next(2) && { [`src/n${next(9)}.test.ts`]: testFile(some(FAULTS)) }),
+      ...(next(2) && { "src/a.ts": `fault ${next(9)}\n` }),
+    };
     const done = run(
       repository(t, { before: { ...PRODUCT, "src/x.test.ts": old }, after }),
     );
@@ -215,13 +248,16 @@ test("the gate refuses bad settings", (t) => {
     before: { ...PRODUCT, "src/x.test.ts": testFile(FAULTS) },
     after: { "src/x.test.ts": testFile([]) },
   });
-  for (const env of [
-    { TESTS: "" },
-    { BASE: "" },
-    { BASE: "missing" },
-    { CONFIG: "missing.mjs" },
-  ])
-    assert.notEqual(run(repo, env).status, 0, JSON.stringify(env));
+  for (let round = 0; round < 5; round += 1) {
+    const name = `missing${next(100_000)}`;
+    for (const env of [
+      { TESTS: "" },
+      { BASE: "" },
+      { BASE: name },
+      { CONFIG: `${name}.mjs` },
+    ])
+      assert.notEqual(run(repo, env).status, 0, JSON.stringify(env));
+  }
 });
 
 test("asked for some mutants by their report keys, the sampler keeps exactly those", () => {
