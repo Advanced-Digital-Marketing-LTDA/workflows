@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { temporaryRepository } from "./repository.mjs";
 import {
   declarations,
+  listed,
   narrowed,
   onlyTests,
   sample,
@@ -385,7 +379,8 @@ const [, , command, path] = process.argv;
 if (command !== "run") process.exit(9);
 const rounds = existsSync("given.json") ? JSON.parse(readFileSync("given.json", "utf8")) : [];
 const config = JSON.parse(readFileSync(path, "utf8"));
-writeFileSync("given.json", JSON.stringify([...rounds, { ...config, texts: config.testFiles.map((name) => readFileSync(name.replace(/\\[(.)\\]/g, "$1"), "utf8")) }]));
+const wish = JSON.parse(readFileSync(process.env.SAMPLE_WISH, "utf8"));
+writeFileSync("given.json", JSON.stringify([...rounds, { ...config, wish, texts: config.testFiles.map((name) => readFileSync(name.replace(/\\[(.)\\]/g, "$1"), "utf8")) }]));
 if (existsSync("fail")) process.exit(1);
 const report = ["prepared-" + (rounds.length + 1) + ".json", "prepared.json"].find((name) => existsSync(name));
 if (report) copyFileSync(report, config.jsonReporter.fileName);
@@ -394,52 +389,11 @@ if (existsSync(sample)) copyFileSync(sample, process.env.SAMPLE_RESULT);
 else writeFileSync(process.env.SAMPLE_RESULT, '{"chosen":999,"total":999}');
 `;
 
-/** A real repository: `before` is the base commit, `after` the change, and `later` is committed on the base branch afterwards. */
-function repository(t, { before, after, later, rename, project = "." }) {
-  const root = mkdtempSync(join(tmpdir(), "verify-tests-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const cwd = join(root, project);
-  const git = (...args) => {
-    const done = spawnSync(
-      "git",
-      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
-      { cwd: root, encoding: "utf8" },
-    );
-    assert.equal(done.status, 0, done.stderr);
-    return done.stdout.trim();
-  };
-  const save = (files) => {
-    for (const [path, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(cwd, path)), { recursive: true });
-      writeFileSync(join(cwd, path), text);
-    }
-  };
-  const commit = (files) => {
-    save(files);
-    git("add", ".");
-    git("commit", "-qm", "x");
-  };
-  git("init", "-q", "-b", "main");
-  commit({
-    ".gitignore": "node_modules\n",
-    "src/x.ts": "x",
-    "stryker.config.mjs": 'export default { testRunner: "vitest" };',
-    ...before,
-  });
-  git("checkout", "-qb", "change");
-  if (rename) git("mv", ...rename);
-  commit(after);
-  if (later) {
-    git("checkout", "-q", "main");
-    commit(later);
-    git("checkout", "-q", "change");
-  }
-  save({
+const repository = (t, changes) =>
+  temporaryRepository(t, changes, {
     "node_modules/@stryker-mutator/core/package.json": '{"type":"module"}',
     "node_modules/@stryker-mutator/core/bin/stryker.js": STRYKER,
   });
-  return { root, cwd, project, save, base: git("rev-parse", "main") };
-}
 
 function run({ root, cwd, project, base, save }, prepared, env = {}) {
   if (prepared) save({ "prepared.json": JSON.stringify(prepared) });
@@ -807,4 +761,65 @@ test("a sample in the first round alone leaves the verdict to the second", (t) =
   const repo = repository(t, weakened);
   repo.save({ "sample-1.json": '{"chosen":20,"total":90}' });
   assert.equal(run(repo, onlyFirstKills()).status, 1);
+});
+
+test("a glob list takes a path when some line matches it and no ! line does", () => {
+  const parts = ["src", "lib", "db", "a.test.ts", "b.ts"];
+  let seed = 11;
+  const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const globs = ["src/**", "**/db/**", "**/*.test.ts", "lib/*", "nothing/**"];
+  for (let run = 0; run < 300; run += 1) {
+    const path = Array.from(
+      { length: 1 + next(4) },
+      () => parts[next(parts.length)],
+    ).join("/");
+    const some = () => globs.filter(() => next(3) === 0);
+    const [within, out] = [some(), some()];
+    const lines = [...within, ...out.map((glob) => `!${glob}`)].join("\n  ");
+    assert.equal(
+      listed(lines)(path),
+      within.some((glob) => listed(glob)(path)) &&
+        !out.some((glob) => listed(glob)(path)),
+    );
+  }
+  assert.equal(listed("")("src/a.ts"), false);
+});
+
+test("where proof is required, an unproven test fails and is run against every mutant", (t) => {
+  const timedOut = report(
+    [mutant("Timeout", ["a", "b"])],
+    [
+      ["a", 2],
+      ["b", 6],
+    ],
+  );
+  const repo = repository(t, weakened);
+  for (const [globs, critical] of [
+    ["", false],
+    ["other/**", false],
+    ["src/**", true],
+    ["src/**\n!src/x.test.ts", false],
+    ["**/*.test.ts\n!other/**", true],
+  ]) {
+    const done = run(repo, timedOut, { REQUIRE_PROOF: globs });
+    assert.equal(done.status, critical ? 1 : 0, globs + done.stderr);
+    assert.equal(done.given[1].wish.share === 1, critical, globs);
+    assert.equal(
+      /title=Test is not proven/u.test(done.stdout),
+      critical,
+      globs,
+    );
+    const proven = run(
+      repo,
+      report(
+        [mutant("Killed", ["a", "b"], ["a", "b"])],
+        [
+          ["a", 2],
+          ["b", 6],
+        ],
+      ),
+      { REQUIRE_PROOF: globs },
+    );
+    assert.equal(proven.status, 0, globs + proven.stderr);
+  }
 });

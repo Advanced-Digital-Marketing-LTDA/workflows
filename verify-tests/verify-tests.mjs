@@ -1,9 +1,10 @@
 // Runs StrykerJS on the code that new and changed tests import, using only those tests, and fails when one of them runs
 // mutated code but detects no mutant. Setup and limits: docs/verify-tests.md.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { matchesGlob, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { changesSince, startOf } from "../shared/changes.mjs";
+import { withFiles } from "../shared/files.mjs";
 import { importedFiles } from "../shared/imports.mjs";
 import {
   literal,
@@ -187,35 +188,49 @@ export function narrowed(config, testFiles, patterns) {
 }
 
 /**
- * Code to append to a Vitest test file so that only the named tests run. At the end of the file it moves no line, and
- * skipping in a hook, unlike a name filter, also works in Stryker's initial run.
+ * Code to append to a Vitest test file that skips tests by name: all but the named ones, or only them. At the end of the
+ * file it moves no line, and skipping in a hook, unlike a name filter, also works in Stryker's initial run.
  */
-export const onlyTests = (names) => `
+export const skipping = (names, { keep }) => `
 import { beforeEach as verifyTestsHook } from "vitest";
 verifyTestsHook((context) => {
   const path = [];
   for (let task = context.task; task?.name && task !== task.file; task = task.suite) path.unshift(task.name);
-  if (!${JSON.stringify(names)}.some((name) => name === path.join(" > ") || name === path.join(" "))) context.skip();
+  if (${keep ? "!" : ""}${JSON.stringify(names)}.some((name) => name === path.join(" > ") || name === path.join(" "))) context.skip();
 });
 `;
 
-const USES_VITEST = /\bfrom\s*["']vitest["']/u;
+export const onlyTests = (names) => skipping(names, { keep: true });
 
-/** Runs `action` while the open Vitest files hold only their open tests, then puts the files back. */
+export const USES_VITEST = /\bfrom\s*["']vitest["']/u;
+
+/** Runs `action` while the open Vitest files hold only their open tests. */
 function withOnly(open, action) {
-  const originals = [...open.keys()]
-    .map((file) => [file, readFileSync(file)])
-    .filter(([, content]) => USES_VITEST.test(content));
-  try {
-    for (const [file] of originals)
-      appendFileSync(
+  const contents = new Map();
+  for (const [file, tests] of open) {
+    const content = readFileSync(file, "utf8");
+    if (USES_VITEST.test(content))
+      contents.set(
         file,
-        onlyTests([...open.get(file).values()].flatMap((names) => [...names])),
+        content + onlyTests([...tests.values()].flatMap((names) => [...names])),
       );
-    return action();
-  } finally {
-    for (const [file, content] of originals) writeFileSync(file, content);
   }
+  return withFiles(contents, action);
+}
+
+/**
+ * Whether a path is in a list of globs, one per line. A line that starts with `!` takes paths out again.
+ */
+export function listed(globs) {
+  const lines = String(globs ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const out = lines.filter((line) => line.startsWith("!"));
+  const within = lines.filter((line) => !line.startsWith("!"));
+  return (path) =>
+    within.some((glob) => matchesGlob(path, glob)) &&
+    !out.some((glob) => matchesGlob(path, glob.slice(1)));
 }
 
 /** A test that detects one in 16 of its mutants misses this many in a row less than once in 20 times. */
@@ -227,7 +242,7 @@ const ENOUGH = 50;
  * tests. Each round runs a random sample that should fit in its half of the time. When the second is only a part, a test
  * that ran few mutants and detected none is `open`: neither proven nor condemned.
  */
-function judge(changes, planned, config, milliseconds, seed) {
+function judge(changes, planned, config, { milliseconds, seed, critical }) {
   if (planned.size === 0)
     return { ...verify({ files: {}, testFiles: {} }, changes), open: [] };
   const deadline = Date.now() + milliseconds;
@@ -256,9 +271,11 @@ function judge(changes, planned, config, milliseconds, seed) {
     unproven.set(file, byLine);
   }
   const files = [...unproven.keys()];
+  // A sample can leave a test unproven. Where proof is required, run every mutant instead.
+  const size = files.some(critical) ? { share: 1 } : { deadline };
   const { report, chosen, total } = withOnly(unproven, () =>
     runStryker(narrowed(config, files, importedBy(files).map(literal)), {
-      deadline,
+      ...size,
       seed,
     }),
   );
@@ -339,8 +356,15 @@ function render({ useless, unchecked, verified, open }) {
 }
 
 export async function main(env) {
-  const { BASE, TESTS, CONFIG, MINUTES, PROJECT_PATH, GITHUB_STEP_SUMMARY } =
-    env;
+  const {
+    BASE,
+    TESTS,
+    CONFIG,
+    MINUTES,
+    REQUIRE_PROOF,
+    PROJECT_PATH,
+    GITHUB_STEP_SUMMARY,
+  } = env;
   if (!TESTS)
     throw new Error("tests is empty; pass the glob of the unit test files.");
   const milliseconds = millisecondsFrom(MINUTES);
@@ -350,13 +374,12 @@ export async function main(env) {
     touchedLines,
   );
   const config = await readConfig(CONFIG);
-  const result = judge(
-    changes,
-    plan(changes, TESTS),
-    config,
+  const critical = listed(REQUIRE_PROOF);
+  const result = judge(changes, plan(changes, TESTS), config, {
     milliseconds,
-    startOf(BASE),
-  );
+    seed: startOf(BASE),
+    critical,
+  });
   const summary = render(result);
   console.log(summary);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, summary);
@@ -372,7 +395,18 @@ export async function main(env) {
       `::error file=${escapeProperty(posix.join(PROJECT_PATH, file))},line=${line},title=Test detects nothing::${message}`,
     );
   }
-  return result.useless.length > 0 ? 1 : 0;
+  const unproven = [...result.unchecked, ...result.open].filter(({ file }) =>
+    critical(file),
+  );
+  for (const { file, line = 1, names } of unproven) {
+    const message = escapeData(
+      `${names ? `"${names[0]}"` : file} is not proven: it detected no planted fault. Proof is required for this file.`,
+    );
+    console.log(
+      `::error file=${escapeProperty(posix.join(PROJECT_PATH, file))},line=${line},title=Test is not proven::${message}`,
+    );
+  }
+  return result.useless.length + unproven.length > 0 ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

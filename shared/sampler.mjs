@@ -15,6 +15,15 @@ export const onLines = ({ start, end }, ranges) =>
     ({ first, last }) => start.line + 1 >= first && end.line + 1 <= last,
   );
 
+/** Names a mutant the same way in two runs on the same code. Lines and columns count from 1, as in Stryker's report. */
+export const keyOf = (
+  file,
+  { location: { start, end }, mutatorName, replacement },
+) =>
+  `${file}:${start.line}:${start.column}-${end.line}:${end.column} ${mutatorName} ${replacement}`;
+
+const fromOne = ({ line, column }) => ({ line: line + 1, column: column + 1 });
+
 /** Random numbers from 0 to 1 that are the same for the same seed, a hexadecimal text such as a commit SHA. */
 export function seeded(seed) {
   let state = Number.parseInt(seed.slice(0, 8), 16);
@@ -60,14 +69,25 @@ export function workers(concurrency, cores) {
 
 /**
  * Chooses from Stryker's plan.
- * @param wish `lines` by file, and either `share`, from 0 to 1, or `budget` in milliseconds of test time
+ * @param wish `lines` by file, `only` these mutants by key, and either `share`, from 0 to 1, or `budget` in milliseconds of test time
  * @returns the mutants to run, and how many there were to choose from
  */
-export function choose(plans, { lines, share, budget }, random) {
+export function choose(plans, { lines, only, share, budget }, random) {
+  const named = only && new Set(only);
   const wanted = plans.filter(
     ({ plan, mutant }) =>
       plan === "Run" &&
-      (!lines || onLines(mutant.location, lines[mutant.fileName] ?? [])),
+      (!lines || onLines(mutant.location, lines[mutant.fileName] ?? [])) &&
+      (!named ||
+        named.has(
+          keyOf(mutant.fileName, {
+            ...mutant,
+            location: {
+              start: fromOne(mutant.location.start),
+              end: fromOne(mutant.location.end),
+            },
+          }),
+        )),
   );
   // Stryker does not run a mutant that no test covers.
   const cost = ({ netTime, runOptions }) =>
@@ -81,7 +101,7 @@ export function choose(plans, { lines, share, budget }, random) {
 
 function create({ concurrency }) {
   const { SAMPLE_WISH, SAMPLE_RESULT } = process.env;
-  const { lines, share, deadline, seed } = JSON.parse(
+  const { lines, only, share, deadline, seed } = JSON.parse(
     readFileSync(SAMPLE_WISH, "utf8"),
   );
   return {
@@ -98,7 +118,7 @@ function create({ concurrency }) {
         (deadline - Date.now()) * workers(concurrency, availableParallelism());
       const { chosen, total } = choose(
         local,
-        { lines, share, budget },
+        { lines, only, share, budget },
         seed && seeded(seed),
       );
       // Stryker runs this same list after the event, so changing it in place changes the run.

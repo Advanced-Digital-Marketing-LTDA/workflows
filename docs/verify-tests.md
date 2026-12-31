@@ -21,6 +21,16 @@ together take about 5 minutes and always finish.
 | Not checked | It ran no mutated code, or ran only mutants that timed out | Listed |
 | Unproven | The second round planted only a part of the faults, and the test ran fewer than 50 of them and detected none | Listed, with a warning |
 
+`require-proof` turns the last two results into failures for the test files it lists. Their unproven tests also skip the
+sample: the second round plants every fault, so it takes as long as it needs. List with a `!` the test files that cannot
+be proven, such as ones that reach their code only through a component:
+
+```yaml
+    require-proof: |
+      src/**/*.test.ts
+      !src/lib/db/**
+```
+
 - fast-check properties are judged like any other test. A property whose generator never produces useful input detects
   nothing, so it fails.
 - All cases of one parameterized test share a line and are judged together.
@@ -56,6 +66,7 @@ Pin the full SHA of a commit on `main`. The `v0` branch is only the RewardGuard 
 | `config` | `stryker.config.mjs` | The repository's Stryker config, `.mjs`, `.js` or `.json` |
 | `working-directory` | `.` | Folder with the `package.json` that installs Stryker |
 | `minutes` | `5` | About how long to test |
+| `require-proof` | none | Globs, one per line, of test files that fail when not checked or unproven |
 
 The run keeps the repository's Stryker settings, including the runner, `ignoreStatic`, concurrency and the files excluded
 from mutation. It overrides the tests, the files to mutate, `coverageAnalysis`, `disableBail`, `incremental`, reporters and

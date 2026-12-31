@@ -19,6 +19,10 @@ inputs:
     description: About how long to test, in minutes. It sets how many faults are planted. A test unproven by such a sample is listed with a warning and does not fail.
     required: false
     default: "5"
+  require-proof:
+    description: Globs, one per line, of test files whose changed tests must be proven. For them, a test that is not checked or unproven fails, and unproven tests are run against every mutant. A line starting with ! takes files out.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -29,6 +33,7 @@ runs:
         TESTS: ${{ inputs.tests }}
         CONFIG: ${{ inputs.config }}
         MINUTES: ${{ inputs.minutes }}
+        REQUIRE_PROOF: ${{ inputs.require-proof }}
         PROJECT_PATH: ${{ inputs.working-directory }}
         SCRIPT: ${{ github.action_path }}/verify-tests.mjs
       run: node "$SCRIPT"
