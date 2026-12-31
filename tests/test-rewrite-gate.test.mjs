@@ -165,24 +165,49 @@ test("the gate fails exactly when the new versions miss a fault that the old ver
   }
 });
 
-test("faults that only failing old tests detected are not required, and those tests are listed", (t) => {
-  for (let round = 0; round < 10; round += 1) {
+test("the gate fails exactly when an old test fails on the new code, and names each one", (t) => {
+  for (let round = 0; round < 20; round += 1) {
     const kept = some(FAULTS);
-    const broken = some(FAULTS);
+    const broken = Array.from(
+      { length: next(4) },
+      (_, index) => `t${next(1_000_000)}-${index}`,
+    );
+    // A test that reaches no product code must still pass on the new code.
+    const reaches = next(2) === 1;
+    const old = (extra) =>
+      reaches
+        ? testFile(kept, extra)
+        : ['import { test } from "vitest";', ...extra, ""].join("\n");
     const repo = repository(t, {
       before: {
         ...PRODUCT,
-        "src/x.test.ts": testFile(kept, [
-          `check two ${broken.join(" ")}`.trim(),
-          "broken two",
-        ]),
+        "src/x.test.ts": old(
+          broken.flatMap((name) => [
+            `check ${name} ${some(FAULTS).join(" ")}`.trim(),
+            `broken ${name}`,
+          ]),
+        ),
       },
-      after: { "src/x.test.ts": testFile(kept) },
+      after: {
+        "src/x.test.ts": reaches ? testFile(kept, ["new()"]) : old(["new()"]),
+      },
     });
     const done = run(repo);
-    assert.equal(done.status, 0, done.stderr + done.stdout);
-    assert.match(done.stdout, /- `src\/x\.test\.ts` `two`/u);
-    assert.equal(repo.git("status", "--porcelain", "--untracked-files=no"), "");
+    const what = JSON.stringify([kept, broken, reaches]) + done.stderr;
+    assert.equal(done.status, broken.length ? 1 : 0, what + done.stdout);
+    // What only the failing tests detected is not compared, so it is not listed as missed.
+    assert.deepEqual(done.missed, [], what + done.stdout);
+    for (const name of broken)
+      assert.match(
+        done.stdout,
+        new RegExp(`- \`src/x\\.test\\.ts\` \`${name}\``, "u"),
+        what,
+      );
+    assert.equal(
+      repo.git("status", "--porcelain", "--untracked-files=no"),
+      "",
+      what,
+    );
   }
 });
 

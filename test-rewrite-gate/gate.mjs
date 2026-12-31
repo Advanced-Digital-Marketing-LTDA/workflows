@@ -86,7 +86,10 @@ export function reached(sources, isProduct) {
   return [...found].filter((path) => isProduct(path));
 }
 
-/** The old tests that fail on the code after the change. Their behaviour changed, so they set no baseline. */
+/**
+ * The old tests that fail on the code after the change. The gate fails on them: their behaviour changed, and someone has
+ * to approve that. The other old tests still set the baseline.
+ */
 function failing(files) {
   if (!files.length) return new Map();
   const report = join(
@@ -148,13 +151,12 @@ async function configAt(commit, path) {
 export function compare({ before, after }, { config, isTest, isExcluded }) {
   const oldFiles = [...before.keys()];
   const { detected, mutate, left } = withFiles(before, () => {
+    const left = failing(oldFiles);
     const product = reached(
       before,
       (path) => !isTest(path) && !isExcluded(path),
     );
-    if (product.length === 0)
-      return { detected: [], mutate: [], left: new Map() };
-    const left = failing(oldFiles);
+    if (product.length === 0) return { detected: [], mutate: [], left };
     const skipped = new Map(
       [...left].map(([file, names]) => {
         const text = before.get(file);
@@ -205,7 +207,7 @@ function render({ detected, lost, left }) {
   if (left.size)
     lines.push(
       "",
-      "### Old tests not compared: they fail on the new code",
+      "### Old tests that fail on the new code: approve the change in behaviour",
       "",
       ...[...left].flatMap(([file, names]) =>
         names.map((name) => `- ${code(file)} ${code(name)}`),
@@ -238,7 +240,11 @@ export async function main(env) {
     console.log(
       `::error title=Test rewrite gate::The rewritten tests miss ${result.lost.length} planted fault(s) that the old tests detected.`,
     );
-  return result.lost.length ? 1 : 0;
+  if (result.left.size)
+    console.log(
+      `::error title=Test rewrite gate::Old tests fail on the new code in ${result.left.size} file(s). The summary names them; approve the change in behaviour to merge.`,
+    );
+  return result.lost.length || result.left.size ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
