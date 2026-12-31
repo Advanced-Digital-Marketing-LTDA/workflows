@@ -1,0 +1,34 @@
+name: Test rewrite gate
+description: Fail when changed or removed Vitest tests detected a planted fault that the tests after the change miss.
+inputs:
+  base:
+    description: Commit SHA or remote branch to compare with, such as origin/main. Check out with fetch-depth 0.
+    required: true
+  tests:
+    description: Glob of the unit test files Stryker's runner can run, relative to working-directory. Leave browser tests out.
+    required: true
+  config:
+    description: The repository's Stryker config file, relative to working-directory.
+    required: false
+    default: stryker.config.mjs
+  working-directory:
+    description: Folder with the package.json that installs Stryker and Vitest, relative to the repository root.
+    required: false
+    default: "."
+  exclude:
+    description: Globs, one per line, of files that hold no product code, such as test helpers. No fault is planted in them.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASE: ${{ inputs.base }}
+        TESTS: ${{ inputs.tests }}
+        CONFIG: ${{ inputs.config }}
+        EXCLUDE: ${{ inputs.exclude }}
+        PROJECT_PATH: ${{ inputs.working-directory }}
+        SCRIPT: ${{ github.action_path }}/gate.mjs
+      run: node "$SCRIPT"

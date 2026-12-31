@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { choose, keyOf } from "../shared/sampler.mjs";
+import { temporaryRepository } from "./repository.mjs";
+
+const script = fileURLToPath(
+  new URL("../test-rewrite-gate/gate.mjs", import.meta.url),
+);
+const sampler = new URL("../shared/sampler.mjs", import.meta.url).href;
+
+/**
+ * Stands in for Stryker. A line `fault N` in a mutated file is a mutant, and a test file detects it with a line
+ * `check NAME N...`, unless the appended hook skips NAME. The real sampler keeps the mutants asked for.
+ */
+const STRYKER = `
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { choose } from "${sampler}";
+const config = JSON.parse(readFileSync(process.argv[3], "utf8"));
+const plain = (path) => path.replace(/\\[(.)\\]/g, "$1");
+appendFileSync("runs.log", "run\\n");
+const detected = new Set();
+for (const path of config.testFiles.map(plain)) {
+  const text = readFileSync(path, "utf8");
+  const skipped = JSON.parse(/if \\((\\[.*?\\])\\.some/.exec(text)?.[1] ?? "[]");
+  for (const [, name, ids] of text.matchAll(/^check (\\S+)((?: \\d+)*)$/gm))
+    if (!skipped.includes(name)) for (const id of ids.trim().split(" ")) detected.add(id);
+}
+const plans = config.mutate.filter((path) => !path.startsWith("!")).map(plain).flatMap((file) =>
+  [...readFileSync(file, "utf8").matchAll(/^fault (\\d+)$/gm)].map(([, id]) => ({
+    plan: "Run", netTime: 1, runOptions: {},
+    mutant: { fileName: file, mutatorName: "Fault", replacement: id, location: { start: { line: 0, column: 0 }, end: { line: 0, column: 1 } } },
+  })));
+const { chosen, total } = choose(plans, JSON.parse(readFileSync(process.env.SAMPLE_WISH, "utf8")));
+const files = {};
+for (const { mutant: { fileName, replacement, mutatorName } } of chosen)
+  (files[fileName] ??= { mutants: [] }).mutants.push({
+    mutatorName, replacement, status: detected.has(replacement) ? "Killed" : "Survived",
+    location: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } },
+  });
+writeFileSync(config.jsonReporter.fileName, JSON.stringify({ files }));
+writeFileSync(process.env.SAMPLE_RESULT, JSON.stringify({ chosen: chosen.length, total }));
+`;
+
+/** Stands in for Vitest: a line `broken NAME` is a failing test, and `unloadable` a file that does not load. */
+const VITEST = `
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+const files = process.argv.filter((arg) => arg.endsWith(".test.ts"));
+const output = process.argv.find((arg) => arg.startsWith("--outputFile=")).split("=")[1];
+writeFileSync(output, JSON.stringify({ testResults: files.map((file) => {
+  const text = readFileSync(file, "utf8");
+  const names = [...text.matchAll(/^broken (\\S+)$/gm)].map(([, name]) => name);
+  return { name: resolve(file), message: "boom", status: names.length || /^unloadable$/m.test(text) ? "failed" : "passed",
+    assertionResults: names.map((title) => ({ status: "failed", ancestorTitles: [], title })) };
+}) }));
+`;
+
+const repository = (t, changes) =>
+  temporaryRepository(t, changes, {
+    "node_modules/@stryker-mutator/core/package.json": '{"type":"module"}',
+    "node_modules/@stryker-mutator/core/bin/stryker.js": STRYKER,
+    "node_modules/vitest/vitest.mjs": VITEST,
+  });
+
+function run({ cwd, base }, env = {}) {
+  rmSync(join(cwd, "runs.log"), { force: true });
+  const done = spawnSync(process.execPath, [script], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      BASE: base,
+      TESTS: "src/**/*.test.ts",
+      CONFIG: "stryker.config.mjs",
+      ...env,
+    },
+  });
+  const runs = existsSync(join(cwd, "runs.log"))
+    ? readFileSync(join(cwd, "runs.log"), "utf8")
+    : "";
+  const missed = [...done.stdout.matchAll(/^- `src\/\S+ Fault (\d+)`$/gmu)].map(
+    ([, id]) => Number(id),
+  );
+  return {
+    ...done,
+    runs: runs.split("\n").length - 1,
+    missed: missed.sort((a, b) => a - b),
+  };
+}
+
+let seed = 5;
+const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
+const some = (list) => list.filter(() => next(2));
+
+const FAULTS = [1, 2, 3, 4, 5, 6];
+/** Product code: a.ts imports b.ts, so half of the faults are reached only through another file. */
+const PRODUCT = {
+  "src/a.ts": 'import "./b.js";\nfault 1\nfault 2\nfault 3\n',
+  "src/b.ts": "fault 4\nfault 5\nfault 6\n",
+  "src/helper.ts": "fault 7\n",
+};
+const HEAD =
+  'import { test } from "vitest";\nimport "./a.js";\nimport "./helper.js";\n';
+const testFile = (detects, extra = []) =>
+  `${HEAD}check one ${detects.join(" ")}\n${extra.join("\n")}\n`.replace(
+    "check one \n",
+    "check one\n",
+  );
+const union = (lists) => [...new Set(lists.flat())].sort((a, b) => a - b);
+
+test("the gate fails exactly when the new versions miss a fault that the old versions detected", (t) => {
+  for (let round = 0; round < 25; round += 1) {
+    const kind = ["changed", "removed", "added", "untouched"];
+    const files = Array.from({ length: 1 + next(3) }, (_, index) => ({
+      path: `src/t${index}.test.ts`,
+      kind: index === 0 ? "changed" : kind[next(kind.length)],
+      old: some(FAULTS),
+      new: some(FAULTS),
+    }));
+    const before = { ...PRODUCT };
+    const after = { "note.txt": String(round) };
+    for (const file of files) {
+      if (file.kind !== "added")
+        before[file.path] = testFile(file.old, ["// old"]);
+      if (file.kind === "changed")
+        after[file.path] = testFile(file.new, ["new()"]);
+      if (file.kind === "added") after[file.path] = testFile(file.new);
+    }
+    const repo = repository(t, { before, after });
+    const removed = files.filter(({ kind }) => kind === "removed");
+    if (removed.length) {
+      repo.git("rm", "-q", ...removed.map(({ path }) => path));
+      repo.git("commit", "-qm", "remove");
+    }
+    const detected = union(
+      files
+        .filter(({ kind }) => kind === "changed" || kind === "removed")
+        .map((file) => file.old),
+    );
+    const still = union(
+      files
+        .filter(({ kind }) => kind === "changed" || kind === "added")
+        .map((file) => file.new),
+    );
+    const lost = detected.filter((id) => !still.includes(id));
+    const done = run(repo, { EXCLUDE: "src/helper.ts" });
+    const what = JSON.stringify(files);
+    assert.deepEqual(done.missed, lost, what + done.stderr + done.stdout);
+    assert.equal(done.status, lost.length ? 1 : 0, what);
+    assert.equal(
+      repo.git("status", "--porcelain", "--untracked-files=no"),
+      "",
+      what,
+    );
+  }
+});
+
+test("faults that only failing old tests detected are not required, and those tests are listed", (t) => {
+  for (let round = 0; round < 10; round += 1) {
+    const kept = some(FAULTS);
+    const broken = some(FAULTS);
+    const repo = repository(t, {
+      before: {
+        ...PRODUCT,
+        "src/x.test.ts": testFile(kept, [
+          `check two ${broken.join(" ")}`.trim(),
+          "broken two",
+        ]),
+      },
+      after: { "src/x.test.ts": testFile(kept) },
+    });
+    const done = run(repo);
+    assert.equal(done.status, 0, done.stderr + done.stdout);
+    assert.match(done.stdout, /- `src\/x\.test\.ts` `two`/u);
+    assert.equal(repo.git("status", "--porcelain", "--untracked-files=no"), "");
+  }
+});
+
+test("an old test file that cannot run fails the gate and leaves the checkout as it was", (t) => {
+  const repo = repository(t, {
+    before: { ...PRODUCT, "src/x.test.ts": testFile(FAULTS, ["unloadable"]) },
+    after: { "src/x.test.ts": testFile(FAULTS) },
+  });
+  const done = run(repo);
+  assert.notEqual(done.status, 0);
+  assert.match(done.stderr, /cannot run on the new code/u);
+  assert.equal(repo.git("status", "--porcelain", "--untracked-files=no"), "");
+});
+
+test("nothing is run when no existing test changed in what it does", (t) => {
+  const old = testFile(FAULTS);
+  for (const after of [
+    { "src/new.test.ts": testFile([]) },
+    { "src/a.ts": "fault 1\n" },
+    { "src/x.test.ts": `${old}// why\n\n` },
+    { "src/x.test.ts": `${old}import "./b.js";\n` },
+  ]) {
+    const done = run(
+      repository(t, { before: { ...PRODUCT, "src/x.test.ts": old }, after }),
+    );
+    assert.deepEqual(
+      [done.status, done.runs],
+      [0, 0],
+      JSON.stringify(after) + done.stderr,
+    );
+  }
+});
+
+test("the gate refuses bad settings", (t) => {
+  const repo = repository(t, {
+    before: { ...PRODUCT, "src/x.test.ts": testFile(FAULTS) },
+    after: { "src/x.test.ts": testFile([]) },
+  });
+  for (const env of [
+    { TESTS: "" },
+    { BASE: "" },
+    { BASE: "missing" },
+    { CONFIG: "missing.mjs" },
+  ])
+    assert.notEqual(run(repo, env).status, 0, JSON.stringify(env));
+});
+
+test("asked for some mutants by their report keys, the sampler keeps exactly those", () => {
+  const at = (line) => ({
+    start: { line, column: 2 },
+    end: { line, column: 9 },
+  });
+  for (let round = 0; round < 200; round += 1) {
+    const plans = Array.from({ length: next(12) }, (_, index) => ({
+      plan: "Run",
+      mutant: {
+        fileName: `src/${next(3)}.ts`,
+        mutatorName: "M",
+        replacement: "x",
+        location: at(index),
+      },
+    }));
+    const wanted = some(plans);
+    // Stryker counts from 0 in its plan and from 1 in its report.
+    const only = wanted.map(({ mutant }) =>
+      keyOf(mutant.fileName, {
+        ...mutant,
+        location: {
+          start: { line: mutant.location.start.line + 1, column: 3 },
+          end: { line: mutant.location.end.line + 1, column: 10 },
+        },
+      }),
+    );
+    const { chosen, total } = choose(plans, { share: 1, only });
+    assert.deepEqual(new Set(chosen), new Set(wanted));
+    assert.equal(total, wanted.length);
+  }
+});

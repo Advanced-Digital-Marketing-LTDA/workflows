@@ -85,6 +85,12 @@ The [`verify-tests`](verify-tests/action.yml) action fails a pull request when a
 it imports but detects no fault planted in it. It uses the repository's own StrykerJS and needs no secrets. See
 [`docs/verify-tests.md`](docs/verify-tests.md) for setup and limits.
 
+## Test rewrite gate
+
+The [`test-rewrite-gate`](test-rewrite-gate/action.yml) action fails a pull request when the changed versions of its
+tests miss a planted fault that the old versions detected. See
+[`docs/test-rewrite-gate.md`](docs/test-rewrite-gate.md) for setup and limits.
+
 ## Mutation tests
 
 The [`mutation-tests`](mutation-tests/action.yml) action runs StrykerJS or Pitest on a random sample: about 5 minutes of the
