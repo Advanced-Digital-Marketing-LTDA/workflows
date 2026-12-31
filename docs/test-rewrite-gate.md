@@ -38,7 +38,7 @@ The repository needs StrykerJS and Vitest. In a pull request job that has instal
 |---|---|---|
 | `base` | required | Commit SHA or remote branch to compare with |
 | `tests` | required | Glob of the unit test files. Leave browser tests out |
-| `config` | `stryker.config.mjs` | The repository's Stryker config, `.mjs`, `.js` or `.json` |
+| `config` | `stryker.config.mjs` | The repository's Stryker config, `.mjs`, `.js` or `.json`, read as the base commit has it |
 | `working-directory` | `.` | Folder with the `package.json` that installs Stryker and Vitest |
 | `exclude` | none | Globs, one per line, of files that hold no product code, such as test helpers |
 
