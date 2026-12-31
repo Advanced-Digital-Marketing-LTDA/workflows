@@ -12,6 +12,15 @@ const script = fileURLToPath(
 );
 const sampler = new URL("../shared/sampler.mjs", import.meta.url).href;
 
+/** For a property test file, notes the seed that is set by the time the file declares its first test. */
+const NOTE_SEED = `
+const noteSeed = (path, text) => {
+  if (!/"\\.\\/prop\\.js"|"fast-check"/.test(text)) return;
+  const set = /seed: (\\d+)/.exec(text.slice(0, text.search(/^check /m)));
+  appendFileSync("seeds.log", path + " " + (set?.[1] ?? "none") + "\\n");
+};
+`;
+
 /**
  * Stands in for Stryker. A line `fault N` in a mutated file is a mutant, and a test file detects it with a line
  * `check NAME N...`, unless the appended hook skips NAME. The config's `skipFaults` plants none of those. The real
@@ -20,9 +29,11 @@ const sampler = new URL("../shared/sampler.mjs", import.meta.url).href;
 const STRYKER = `
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { choose } from "${sampler}";
+${NOTE_SEED}
 const config = JSON.parse(readFileSync(process.argv[3], "utf8"));
 const plain = (path) => path.replace(/\\[(.)\\]/g, "$1");
 appendFileSync("runs.log", "run\\n");
+for (const path of config.testFiles.map(plain)) noteSeed(path, readFileSync(path, "utf8"));
 const detected = new Set();
 for (const path of config.testFiles.map(plain)) {
   const text = readFileSync(path, "utf8");
@@ -48,12 +59,14 @@ writeFileSync(process.env.SAMPLE_RESULT, JSON.stringify({ chosen: chosen.length,
 
 /** Stands in for Vitest: a line `broken NAME` is a failing test, and `unloadable` a file that does not load. */
 const VITEST = `
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+${NOTE_SEED}
 import { resolve } from "node:path";
 const files = process.argv.filter((arg) => arg.endsWith(".test.ts"));
 const output = process.argv.find((arg) => arg.startsWith("--outputFile=")).split("=")[1];
 writeFileSync(output, JSON.stringify({ testResults: files.map((file) => {
   const text = readFileSync(file, "utf8");
+  noteSeed(file, text);
   const names = [...text.matchAll(/^broken (\\S+)$/gm)].map(([, name]) => name);
   return { name: resolve(file), message: "boom", status: names.length || /^unloadable$/m.test(text) ? "failed" : "passed",
     assertionResults: names.map((title) => ({ status: "failed", ancestorTitles: [], title })) };
@@ -163,6 +176,50 @@ test("the gate fails exactly when the new versions miss a fault that the old ver
       what,
     );
   }
+});
+
+test("old and new versions of every property test are given the same inputs", (t) => {
+  const seeds = new Set();
+  for (let round = 0; round < 8; round += 1) {
+    const names = Array.from(
+      { length: 1 + next(3) },
+      (_, i) => `src/p${i}.test.ts`,
+    );
+    // fast-check is used by the test file itself or only through a helper.
+    const uses = names.map(() =>
+      next(2) ? 'import fc from "fast-check";' : 'import "./prop.js";',
+    );
+    const files = (marker) =>
+      Object.fromEntries(
+        names.map((name, i) => [
+          name,
+          `${uses[i]}\n${testFile(FAULTS, [marker])}`,
+        ]),
+      );
+    const repo = repository(t, {
+      before: {
+        ...PRODUCT,
+        "src/prop.ts": 'import fc from "fast-check";\n',
+        "note.txt": `${next(1_000_000)}`,
+        ...files("// old"),
+      },
+      after: files("new()"),
+    });
+    const done = run(repo);
+    assert.equal(done.status, 0, done.stderr + done.stdout);
+    const given = readFileSync(join(repo.cwd, "seeds.log"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split(" "));
+    // Each file in the plain run of the old tests and in both mutation runs, all with one seed.
+    assert.equal(given.length, 3 * names.length, `${given}`);
+    assert.equal(new Set(given.map(([, seed]) => seed)).size, 1, `${given}`);
+    assert.match(given[0][1], /^\d+$/u);
+    seeds.add(given[0][1]);
+    assert.equal(repo.git("status", "--porcelain", "--untracked-files=no"), "");
+  }
+  // The seed follows the change's base commit; no one seed is relied on.
+  assert.ok(seeds.size > 1, `${[...seeds]}`);
 });
 
 test("the gate fails exactly when an old test fails on the new code, and names each one", (t) => {

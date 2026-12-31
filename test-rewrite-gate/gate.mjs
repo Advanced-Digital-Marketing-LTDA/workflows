@@ -87,6 +87,28 @@ export function reached(sources, isProduct) {
 }
 
 /**
+ * These test files with fast-check's seed set, so that their old and new versions draw the same inputs. Otherwise a fault
+ * that a property catches on only some inputs can be listed as missed by chance. A file counts if it, or a file it
+ * imports, uses fast-check. The seed is set before the file declares a test, and on its first line, so that no line moves.
+ */
+function seeded(files, seed) {
+  const uses = (text) =>
+    /["'](?:@fast-check\/vitest|fast-check)["']/u.test(text);
+  const set = `import { configureGlobal as gateConfigure, readConfigureGlobal as gateGlobal } from "fast-check"; gateConfigure({ ...gateGlobal(), seed: ${seed} }); `;
+  return new Map(
+    [...files].map(([file, text]) => [
+      file,
+      uses(text) ||
+      reached([[file, text]], () => true).some((path) =>
+        uses(readFileSync(path, "utf8")),
+      )
+        ? set + text
+        : text,
+    ]),
+  );
+}
+
+/**
  * The old tests that fail on the code after the change. The gate fails on them: their behaviour changed, and someone has
  * to approve that. The other old tests still set the baseline.
  */
@@ -148,36 +170,47 @@ async function configAt(commit, path) {
 /**
  * @returns how many faults the old tests detected, those the rewritten tests miss, and the old tests left out
  */
-export function compare({ before, after }, { config, isTest, isExcluded }) {
+export function compare(
+  { before, after },
+  { config, isTest, isExcluded, seed },
+) {
   const oldFiles = [...before.keys()];
   const { detected, mutate, left } = withFiles(before, () => {
-    const left = failing(oldFiles);
-    const product = reached(
-      before,
-      (path) => !isTest(path) && !isExcluded(path),
-    );
-    if (product.length === 0) return { detected: [], mutate: [], left };
-    const skipped = new Map(
-      [...left].map(([file, names]) => {
-        const text = before.get(file);
-        if (!USES_VITEST.test(text))
-          throw new Error(
-            `${file} has failing old tests and does not import vitest.`,
-          );
-        return [file, text + skipping(names, { keep: false })];
-      }),
-    );
-    const mutate = product.map(literal);
-    const detected = withFiles(skipped, () =>
-      [...detections(config, oldFiles, mutate)]
-        .filter(([, found]) => found)
-        .map(([key]) => key),
-    );
-    return { detected, mutate, left };
+    const old = seeded(before, seed);
+    return withFiles(old, () => {
+      const left = failing(oldFiles);
+      const product = reached(
+        before,
+        (path) => !isTest(path) && !isExcluded(path),
+      );
+      if (product.length === 0) return { detected: [], mutate: [], left };
+      const skipped = new Map(
+        [...left].map(([file, names]) => {
+          const text = old.get(file);
+          if (!USES_VITEST.test(text))
+            throw new Error(
+              `${file} has failing old tests and does not import vitest.`,
+            );
+          return [file, text + skipping(names, { keep: false })];
+        }),
+      );
+      const mutate = product.map(literal);
+      const detected = withFiles(skipped, () =>
+        [...detections(config, oldFiles, mutate)]
+          .filter(([, found]) => found)
+          .map(([key]) => key),
+      );
+      return { detected, mutate, left };
+    });
   });
   if (!detected.length || !after.length)
     return { detected: detected.length, lost: detected, left };
-  const found = detections(config, after, mutate, detected);
+  const rewrites = new Map(
+    after.map((file) => [file, readFileSync(file, "utf8")]),
+  );
+  const found = withFiles(seeded(rewrites, seed), () =>
+    detections(config, after, mutate, detected),
+  );
   const lost = detected.filter((key) => !found.get(key));
   return { detected: detected.length, lost, left };
 }
@@ -227,8 +260,11 @@ export async function main(env) {
     console.log("No existing test was changed or removed.");
     return 0;
   }
-  const config = await configAt(startOf(BASE), CONFIG);
+  const commit = startOf(BASE);
+  const config = await configAt(commit, CONFIG);
   const result = compare(changes, {
+    // Drawn from the base commit, so that no one seed is relied on and a new run of the same change repeats.
+    seed: Number.parseInt(commit.slice(0, 7), 16),
     config,
     isTest,
     isExcluded: listed(EXCLUDE),
