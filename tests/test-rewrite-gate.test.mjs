@@ -23,6 +23,11 @@ import { choose } from "${sampler}";
 const config = JSON.parse(readFileSync(process.argv[3], "utf8"));
 const plain = (path) => path.replace(/\\[(.)\\]/g, "$1");
 appendFileSync("runs.log", "run\\n");
+for (const path of config.testFiles.map(plain)) {
+  const text = readFileSync(path, "utf8");
+  if (text.includes('"fast-check"'))
+    appendFileSync("seeds.log", path + " " + (/seed: (\\d+)/.exec(text)?.[1] ?? "none") + "\\n");
+}
 const detected = new Set();
 for (const path of config.testFiles.map(plain)) {
   const text = readFileSync(path, "utf8");
@@ -163,6 +168,43 @@ test("the gate fails exactly when the new versions miss a fault that the old ver
       what,
     );
   }
+});
+
+test("old and new versions of every property test are given the same inputs", (t) => {
+  const seeds = new Set();
+  for (let round = 0; round < 8; round += 1) {
+    const names = Array.from(
+      { length: 1 + next(3) },
+      (_, i) => `src/p${i}.test.ts`,
+    );
+    const property = (text) => `import fc from "fast-check";\n${text}`;
+    const files = (marker) =>
+      Object.fromEntries(
+        names.map((name) => [name, property(testFile(FAULTS, [marker]))]),
+      );
+    const repo = repository(t, {
+      before: {
+        ...PRODUCT,
+        "note.txt": `${next(1_000_000)}`,
+        ...files("// old"),
+      },
+      after: files("new()"),
+    });
+    const done = run(repo);
+    assert.equal(done.status, 0, done.stderr + done.stdout);
+    const given = readFileSync(join(repo.cwd, "seeds.log"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split(" "));
+    // Each file once as it was and once as it is, all with one seed.
+    assert.equal(given.length, 2 * names.length);
+    assert.equal(new Set(given.map(([, seed]) => seed)).size, 1, `${given}`);
+    assert.match(given[0][1], /^\d+$/u);
+    seeds.add(given[0][1]);
+    assert.equal(repo.git("status", "--porcelain", "--untracked-files=no"), "");
+  }
+  // The seed follows the change's base commit; no one seed is relied on.
+  assert.ok(seeds.size > 1, `${[...seeds]}`);
 });
 
 test("the gate fails exactly when an old test fails on the new code, and names each one", (t) => {

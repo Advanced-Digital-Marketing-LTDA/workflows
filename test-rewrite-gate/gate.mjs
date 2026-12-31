@@ -29,6 +29,19 @@ const VITEST = "node_modules/vitest/vitest.mjs";
 const DETECTED = new Set(["Killed", "Timeout"]);
 
 /**
+ * A test file with fast-check's seed set, so that its old and new version draw the same inputs. Otherwise a fault that a
+ * property catches on only some inputs can be listed as missed by chance. Like a skip hook, the appended code moves no
+ * line.
+ */
+function seeded(text, seed) {
+  if (!/["'](?:@fast-check\/vitest|fast-check)["']/u.test(text)) return text;
+  return `${text}
+import { configureGlobal as gateConfigure, readConfigureGlobal as gateGlobal } from "fast-check";
+gateConfigure({ ...gateGlobal(), seed: ${seed} });
+`;
+}
+
+/**
  * The test files a change rewrote: `before` holds the old version of every test file it changed, moved or removed, and
  * `after` names every test file it changed, moved or added. Edits to comments, blank lines and imports alone rewrite nothing.
  */
@@ -148,7 +161,10 @@ async function configAt(commit, path) {
 /**
  * @returns how many faults the old tests detected, those the rewritten tests miss, and the old tests left out
  */
-export function compare({ before, after }, { config, isTest, isExcluded }) {
+export function compare(
+  { before, after },
+  { config, isTest, isExcluded, seed },
+) {
   const oldFiles = [...before.keys()];
   const { detected, mutate, left } = withFiles(before, () => {
     const left = failing(oldFiles);
@@ -168,7 +184,13 @@ export function compare({ before, after }, { config, isTest, isExcluded }) {
       }),
     );
     const mutate = product.map(literal);
-    const detected = withFiles(skipped, () =>
+    const sameInputs = new Map(
+      oldFiles.map((file) => [
+        file,
+        seeded(skipped.get(file) ?? before.get(file), seed),
+      ]),
+    );
+    const detected = withFiles(sameInputs, () =>
       [...detections(config, oldFiles, mutate)]
         .filter(([, found]) => found)
         .map(([key]) => key),
@@ -177,7 +199,12 @@ export function compare({ before, after }, { config, isTest, isExcluded }) {
   });
   if (!detected.length || !after.length)
     return { detected: detected.length, lost: detected, left };
-  const found = detections(config, after, mutate, detected);
+  const sameInputs = new Map(
+    after.map((file) => [file, seeded(readFileSync(file, "utf8"), seed)]),
+  );
+  const found = withFiles(sameInputs, () =>
+    detections(config, after, mutate, detected),
+  );
   const lost = detected.filter((key) => !found.get(key));
   return { detected: detected.length, lost, left };
 }
@@ -227,8 +254,11 @@ export async function main(env) {
     console.log("No existing test was changed or removed.");
     return 0;
   }
-  const config = await configAt(startOf(BASE), CONFIG);
+  const commit = startOf(BASE);
+  const config = await configAt(commit, CONFIG);
   const result = compare(changes, {
+    // Drawn from the base commit, so that no one seed is relied on and a new run of the same change repeats.
+    seed: Number.parseInt(commit.slice(0, 7), 16),
     config,
     isTest,
     isExcluded: listed(EXCLUDE),

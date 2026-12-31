@@ -12,6 +12,8 @@ A pull request that only adds test files, or that changes only comments, blank l
 
 ## What counts
 
+- Old and new versions of a fast-check property draw the same inputs: the gate gives both one seed, taken from the
+  base commit. A fault is listed as missed because the rewrite checks less, not because of the draw.
 - Each side is judged by the changed test files alone. A check moved to another file that the pull request also changes
   or adds is kept. A check that only an untouched test file still makes is listed as missed.
 - An old test that fails on the new code fails the gate, because a change in behaviour needs approval. To approve it,
