@@ -6,7 +6,7 @@ same faults.
 1. It takes the old version of every test file the pull request changed, moved or removed.
 2. It runs those against the code **after** the change, with StrykerJS planting faults in every project file they reach.
 3. It runs the changed and added test files against the faults the old versions detected.
-4. It fails and lists each fault the new versions miss.
+4. It fails and lists each fault the new versions miss, and each old test that fails on the new code.
 
 A pull request that only adds test files, or that changes only comments, blank lines or one-line imports, runs nothing.
 
@@ -14,8 +14,9 @@ A pull request that only adds test files, or that changes only comments, blank l
 
 - Each side is judged by the changed test files alone. A check moved to another file that the pull request also changes
   or adds is kept. A check that only an untouched test file still makes is listed as missed.
-- An old test that fails on the new code is left out and listed, because its behaviour changed. An old test file that
-  cannot run at all fails the gate.
+- An old test that fails on the new code fails the gate, because a change in behaviour needs approval. To approve it,
+  merge past the failed check as a bypass actor of the branch's ruleset. The faults only that test detected are not
+  compared. An old test file that cannot run at all fails the gate too.
 - No sample is taken. A large rewrite takes long; give the job the time.
 - A property test draws new inputs on each run. A fault that it detects only sometimes can be listed.
 
