@@ -29,19 +29,6 @@ const VITEST = "node_modules/vitest/vitest.mjs";
 const DETECTED = new Set(["Killed", "Timeout"]);
 
 /**
- * A test file with fast-check's seed set, so that its old and new version draw the same inputs. Otherwise a fault that a
- * property catches on only some inputs can be listed as missed by chance. Like a skip hook, the appended code moves no
- * line.
- */
-function seeded(text, seed) {
-  if (!/["'](?:@fast-check\/vitest|fast-check)["']/u.test(text)) return text;
-  return `${text}
-import { configureGlobal as gateConfigure, readConfigureGlobal as gateGlobal } from "fast-check";
-gateConfigure({ ...gateGlobal(), seed: ${seed} });
-`;
-}
-
-/**
  * The test files a change rewrote: `before` holds the old version of every test file it changed, moved or removed, and
  * `after` names every test file it changed, moved or added. Edits to comments, blank lines and imports alone rewrite nothing.
  */
@@ -97,6 +84,28 @@ export function reached(sources, isProduct) {
       }
   }
   return [...found].filter((path) => isProduct(path));
+}
+
+/**
+ * These test files with fast-check's seed set, so that their old and new versions draw the same inputs. Otherwise a fault
+ * that a property catches on only some inputs can be listed as missed by chance. A file counts if it, or a file it
+ * imports, uses fast-check. The seed is set before the file declares a test, and on its first line, so that no line moves.
+ */
+function seeded(files, seed) {
+  const uses = (text) =>
+    /["'](?:@fast-check\/vitest|fast-check)["']/u.test(text);
+  const set = `import { configureGlobal as gateConfigure, readConfigureGlobal as gateGlobal } from "fast-check"; gateConfigure({ ...gateGlobal(), seed: ${seed} }); `;
+  return new Map(
+    [...files].map(([file, text]) => [
+      file,
+      uses(text) ||
+      reached([[file, text]], () => true).some((path) =>
+        uses(readFileSync(path, "utf8")),
+      )
+        ? set + text
+        : text,
+    ]),
+  );
 }
 
 /**
@@ -167,42 +176,39 @@ export function compare(
 ) {
   const oldFiles = [...before.keys()];
   const { detected, mutate, left } = withFiles(before, () => {
-    const left = failing(oldFiles);
-    const product = reached(
-      before,
-      (path) => !isTest(path) && !isExcluded(path),
-    );
-    if (product.length === 0) return { detected: [], mutate: [], left };
-    const skipped = new Map(
-      [...left].map(([file, names]) => {
-        const text = before.get(file);
-        if (!USES_VITEST.test(text))
-          throw new Error(
-            `${file} has failing old tests and does not import vitest.`,
-          );
-        return [file, text + skipping(names, { keep: false })];
-      }),
-    );
-    const mutate = product.map(literal);
-    const sameInputs = new Map(
-      oldFiles.map((file) => [
-        file,
-        seeded(skipped.get(file) ?? before.get(file), seed),
-      ]),
-    );
-    const detected = withFiles(sameInputs, () =>
-      [...detections(config, oldFiles, mutate)]
-        .filter(([, found]) => found)
-        .map(([key]) => key),
-    );
-    return { detected, mutate, left };
+    const old = seeded(before, seed);
+    return withFiles(old, () => {
+      const left = failing(oldFiles);
+      const product = reached(
+        before,
+        (path) => !isTest(path) && !isExcluded(path),
+      );
+      if (product.length === 0) return { detected: [], mutate: [], left };
+      const skipped = new Map(
+        [...left].map(([file, names]) => {
+          const text = old.get(file);
+          if (!USES_VITEST.test(text))
+            throw new Error(
+              `${file} has failing old tests and does not import vitest.`,
+            );
+          return [file, text + skipping(names, { keep: false })];
+        }),
+      );
+      const mutate = product.map(literal);
+      const detected = withFiles(skipped, () =>
+        [...detections(config, oldFiles, mutate)]
+          .filter(([, found]) => found)
+          .map(([key]) => key),
+      );
+      return { detected, mutate, left };
+    });
   });
   if (!detected.length || !after.length)
     return { detected: detected.length, lost: detected, left };
-  const sameInputs = new Map(
-    after.map((file) => [file, seeded(readFileSync(file, "utf8"), seed)]),
+  const rewrites = new Map(
+    after.map((file) => [file, readFileSync(file, "utf8")]),
   );
-  const found = withFiles(sameInputs, () =>
+  const found = withFiles(seeded(rewrites, seed), () =>
     detections(config, after, mutate, detected),
   );
   const lost = detected.filter((key) => !found.get(key));
