@@ -83,7 +83,7 @@ export function reached(sources, isProduct) {
         queue.push([path, readFileSync(path, "utf8")]);
       }
   }
-  return [...found].filter(isProduct);
+  return [...found].filter((path) => isProduct(path));
 }
 
 /** The old tests that fail on the code after the change. Their behaviour changed, so they set no baseline. */
