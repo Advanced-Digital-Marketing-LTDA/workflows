@@ -131,7 +131,7 @@ def judge_commands(check, names, jobs, verdict):
 def judge_row(check, row, window, excluded, verdict):
     """One test ran once, in its job's time, and passed. Only an excluded test may be skipped."""
     name, status = row["id"], row["status"]
-    if row["attempt"] != 1:
+    if type(row["attempt"]) is not int or row["attempt"] != 1:
         verdict.incomplete(check, f"retry needs review: {name}")
     if status not in STATUSES:
         verdict.incomplete(check, f"unknown status of {name}")
@@ -142,6 +142,12 @@ def judge_row(check, row, window, excluded, verdict):
     if not (window and number(row["started"]) and number(row["finished"])
             and window[0] <= row["started"] <= row["finished"] <= window[1]):
         verdict.incomplete(check, f"outside its job's time: {name}")
+
+
+def judge_rows(check, rows, jobs, excluded, verdict):
+    windows = {(job["job"], job["shard"]): (job["started"], job["finished"]) for job in jobs}
+    for row in rows:
+        judge_row(check, row, windows.get((row["job"], row["shard"])), excluded, verdict)
 
 
 def judge_inventory(check, plan, executed, excluded, verdict):
@@ -156,9 +162,7 @@ def judge_inventory(check, plan, executed, excluded, verdict):
         verdict.incomplete(check, f"unplanned test: {name}")
     for name in sorted(name for name, count in seen.items() if count > 1):
         verdict.incomplete(check, f"test ran or reported more than once: {name}")
-    windows = {(job["job"], job["shard"]): (job["started"], job["finished"]) for job in executed["jobs"]}
-    for row in executed["tests"]:
-        judge_row(check, row, windows.get((row["job"], row["shard"])), excluded, verdict)
+    judge_rows(check, executed["tests"], executed["jobs"], excluded, verdict)
 
 
 def answers(rows):
@@ -170,18 +174,18 @@ def answers(rows):
 
 
 def judge_tests(check, names, plan, executed, excluded, verdict):
-    """The tests that prove one check all passed. A check whose tests are all excluded proves nothing."""
+    """The tests that prove one check each ran once and passed. A check whose tests are all excluded proves nothing."""
     wanted = unique(names, f"tests of {check}")
     if not wanted - excluded:
         verdict.incomplete(check, "no test proves this check")
-    found = answers(executed["tests"])
-    for name in sorted(wanted - excluded):
-        if name not in plan["tests"]:
-            verdict.incomplete(check, f"not planned: {name}")
-        if found.get(name) == ["fail"]:
-            verdict.fail(check, f"failed: {name}")
-        elif found.get(name) != ["pass"]:
-            verdict.incomplete(check, f"did not pass exactly once: {name}")
+    for name in sorted(wanted - excluded - set(plan["tests"])):
+        verdict.incomplete(check, f"not planned: {name}")
+    rows = [row for row in executed["tests"] if row["id"] in wanted]
+    seen = Counter(row["id"] for row in rows)
+    for name in sorted(wanted):
+        if seen[name] > 1 or (seen[name] == 0 and name not in excluded):
+            verdict.incomplete(check, f"did not run exactly once: {name}")
+    judge_rows(check, rows, executed["jobs"], excluded, verdict)
 
 
 def judge_faults(check, plan, faults, verdict):
