@@ -142,11 +142,11 @@ def attempt(source, root):
 
 
 def measure(breaks, root, extra):
-    """What the tests answer to the code as it is now, and the exit code. No old report may stay."""
+    """What the tests answer at their first attempt to the code as it is now, and the exit code. No old report may stay."""
     (root / breaks["path"]).unlink(missing_ok=True)
     code = shell({"name": "test a known break", "run": breaks["run"]}, root, extra)["code"]
     rows, _ = attempt(breaks, root)
-    return [{"id": row["id"], "status": row["status"]} for row in rows or []], code
+    return [{"id": row["id"], "status": row["status"] if row["attempt"] == 1 else "error"} for row in rows or []], code
 
 
 def patch(root, text, *options):
