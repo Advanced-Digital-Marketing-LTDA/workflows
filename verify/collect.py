@@ -142,7 +142,10 @@ def attempt(source, root):
 
 
 def measure(breaks, root, extra):
-    """What the tests answer at their first attempt to the code as it is now, and the exit code. No old report may stay."""
+    """
+    What the tests answer to the code as it is now, and the exit code. No old report may stay. A result that needed a
+    retry becomes an error, because the validator accepts only first attempts, here as in every other check.
+    """
     (root / breaks["path"]).unlink(missing_ok=True)
     code = shell({"name": "test a known break", "run": breaks["run"]}, root, extra)["code"]
     rows, _ = attempt(breaks, root)
