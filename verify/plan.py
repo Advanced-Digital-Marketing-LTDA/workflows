@@ -28,6 +28,6 @@ def build(policy, context, listed, mutants):
         "service": policy["service"], "policy_version": policy["policy_version"], "stage": stage,
         **{key: context[key] for key in ("repo", "run", "attempt", "base", "head", "revision", "created")},
         "jobs": policy["jobs"][stage], "checks": checks, "tests": sorted(tests),
-        "faults": [{"id": fault["id"], "tests": fault["tests"]} for fault in policy["faults"]],
+        "faults": [{key: fault[key] for key in ("id", "tests", "patch")} for fault in policy["faults"]],
         "mutants": mutants, "exclusions": policy["exclusions"],
     }
