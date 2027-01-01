@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from gate import IDENTITY, parse, require
+from gate import IDENTITY, first, parse, require
 
 VITEST = {"passed": "pass", "failed": "fail", "skipped": "skip", "pending": "skip", "todo": "skip", "disabled": "skip"}
 PLAYWRIGHT = {"passed": "pass", "failed": "fail", "skipped": "skip", "timedOut": "timeout", "interrupted": "error"}
@@ -144,12 +144,12 @@ def attempt(source, root):
 def measure(breaks, root, extra):
     """
     What the tests answer to the code as it is now, and the exit code. No old report may stay. A result that needed a
-    retry becomes an error, because the validator accepts only first attempts, here as in every other check.
+    retry becomes an error, because the validator sees only the status here.
     """
     (root / breaks["path"]).unlink(missing_ok=True)
     code = shell({"name": "test a known break", "run": breaks["run"]}, root, extra)["code"]
     rows, _ = attempt(breaks, root)
-    return [{"id": row["id"], "status": row["status"] if row["attempt"] == 1 else "error"} for row in rows or []], code
+    return [{"id": row["id"], "status": row["status"] if first(row["attempt"]) else "error"} for row in rows or []], code
 
 
 def patch(root, text, *options):
