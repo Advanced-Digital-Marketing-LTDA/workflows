@@ -26,7 +26,7 @@ tests = [{"ancestorTitles": [], "title": str(at), "status": "failed" if broken e
 PATCH = "--- a/code\n+++ b/code\n@@ -1 +1 @@\n-good\n+bad\n"
 
 
-@settings(max_examples=40)
+@settings(deadline=None)
 @given(record=records(), data=st.data(), size=st.integers(1, 4))
 def test_a_break_counts_as_caught_only_when_its_test_passes_again_at_the_first_attempt(record, data, size):
     retried = data.draw(st.sets(st.integers(0, size - 1)))
