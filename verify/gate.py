@@ -39,15 +39,6 @@ def unique(values, name):
     return set(values)
 
 
-def active(exclusions, today):
-    """The IDs that approved exclusions cover today. An expired exclusion covers nothing."""
-    for item in exclusions:
-        require(all(text(item.get(key)) for key in ("id", "owner", "reason", "control", "until")),
-                "an exclusion needs id, owner, reason, control and until")
-    unique([item["id"] for item in exclusions], "exclusions")
-    return {item["id"] for item in exclusions if today <= datetime.date.fromisoformat(item["until"])}
-
-
 def scores(results):
     """The official score, where a timeout counts as caught, and the strict one, where it does not. In percent."""
     count = Counter(row["status"] for row in results)
@@ -128,8 +119,8 @@ def judge_commands(check, names, jobs, verdict):
                 verdict.fail(check, f"{name}: {command['name']} ended with {command['code']}")
 
 
-def judge_row(check, row, window, excluded, verdict):
-    """One test ran once, in its job's time, and passed. Only an excluded test may be skipped."""
+def judge_row(check, row, window, verdict):
+    """One test ran once, in its job's time, and passed."""
     name, status = row["id"], row["status"]
     if type(row["attempt"]) is not int or row["attempt"] != 1:
         verdict.incomplete(check, f"retry needs review: {name}")
@@ -137,32 +128,32 @@ def judge_row(check, row, window, excluded, verdict):
         verdict.incomplete(check, f"unknown status of {name}")
     elif status == "fail":
         verdict.fail(check, f"failed: {name}")
-    elif status != "pass" and not (status == "skip" and name in excluded):
+    elif status != "pass":
         verdict.incomplete(check, f"{status}: {name}")
     if not (window and number(row["started"]) and number(row["finished"])
             and window[0] <= row["started"] <= row["finished"] <= window[1]):
         verdict.incomplete(check, f"outside its job's time: {name}")
 
 
-def judge_rows(check, rows, jobs, excluded, verdict):
+def judge_rows(check, rows, jobs, verdict):
     windows = {(job["job"], job["shard"]): (job["started"], job["finished"]) for job in jobs}
     for row in rows:
-        judge_row(check, row, windows.get((row["job"], row["shard"])), excluded, verdict)
+        judge_row(check, row, windows.get((row["job"], row["shard"])), verdict)
 
 
-def judge_inventory(check, plan, executed, excluded, verdict):
+def judge_inventory(check, plan, executed, verdict):
     """The planned and executed tests are the same."""
     planned = unique(plan["tests"], "planned tests")
     if not planned:
         verdict.incomplete(check, "no test was planned")
     seen = Counter(row["id"] for row in executed["tests"])
-    for name in sorted(planned - set(seen) - excluded):
+    for name in sorted(planned - set(seen)):
         verdict.incomplete(check, f"missing test: {name}")
     for name in sorted(set(seen) - planned):
         verdict.incomplete(check, f"unplanned test: {name}")
     for name in sorted(name for name, count in seen.items() if count > 1):
         verdict.incomplete(check, f"test ran or reported more than once: {name}")
-    judge_rows(check, executed["tests"], executed["jobs"], excluded, verdict)
+    judge_rows(check, executed["tests"], executed["jobs"], verdict)
 
 
 def answers(rows):
@@ -173,19 +164,19 @@ def answers(rows):
     return found
 
 
-def judge_tests(check, names, plan, executed, excluded, verdict):
-    """The tests that prove one check each ran once and passed. A check whose tests are all excluded proves nothing."""
+def judge_tests(check, names, plan, executed, verdict):
+    """The tests that prove one check each ran once and passed."""
     wanted = unique(names, f"tests of {check}")
-    if not wanted - excluded:
+    if not wanted:
         verdict.incomplete(check, "no test proves this check")
-    for name in sorted(wanted - excluded - set(plan["tests"])):
+    for name in sorted(wanted - set(plan["tests"])):
         verdict.incomplete(check, f"not planned: {name}")
     rows = [row for row in executed["tests"] if row["id"] in wanted]
     seen = Counter(row["id"] for row in rows)
     for name in sorted(wanted):
-        if seen[name] > 1 or (seen[name] == 0 and name not in excluded):
+        if seen[name] != 1:
             verdict.incomplete(check, f"did not run exactly once: {name}")
-    judge_rows(check, rows, executed["jobs"], excluded, verdict)
+    judge_rows(check, rows, executed["jobs"], verdict)
 
 
 def judge_faults(check, plan, faults, verdict):
@@ -235,24 +226,24 @@ def judge_mutation(check, goal, plan, mutation, verdict):
         verdict.fail(check, f"strict score {strict:.1f}% is under {goal}%")
 
 
-def judge_findings(check, findings, excluded, verdict):
+def judge_findings(check, findings, verdict):
     for finding in findings:
-        if finding["check"] == check and finding["id"] not in excluded:
+        if finding["check"] == check:
             verdict.fail(check, f"{finding['id']}: {finding['title']}")
 
 
-def judge_check(check, spec, record, excluded, verdict):
+def judge_check(check, spec, record, verdict):
     """Everything the plan asks of one check."""
     plan, executed, faults, mutation = record
     known = {"jobs", "findings", "inventory", "tests", "faults", "mutation"}
     require(spec and set(spec) <= known, f"{check} says nothing to check, or something unknown")
     judge_commands(check, spec.get("jobs", []), executed["jobs"], verdict)
     if "findings" in spec:
-        judge_findings(check, executed["findings"], excluded, verdict)
+        judge_findings(check, executed["findings"], verdict)
     if "inventory" in spec:
-        judge_inventory(check, plan, executed, excluded, verdict)
+        judge_inventory(check, plan, executed, verdict)
     if "tests" in spec:
-        judge_tests(check, spec["tests"], plan, executed, excluded, verdict)
+        judge_tests(check, spec["tests"], plan, executed, verdict)
     if "faults" in spec:
         judge_faults(check, plan, faults, verdict)
     if "mutation" in spec:
@@ -266,7 +257,7 @@ def evaluate(plan, executed, faults, mutation, now):
     require(all(text(plan[key]) for key in ("service", "policy_version", *IDENTITY)), "the plan has no identity")
     require(number(plan["created"]), "the plan has no time")
     require(plan["checks"] and plan["jobs"], "empty plan")
-    excluded = active(plan["exclusions"], datetime.datetime.fromtimestamp(now / 1000, datetime.UTC).date())
+    require("exclusions" not in plan, "nothing can be excluded from the checks")
     judge_jobs(plan, executed["jobs"], now, verdict)
     for finding in executed["findings"]:
         if finding["check"] not in plan["checks"]:
@@ -275,7 +266,7 @@ def evaluate(plan, executed, faults, mutation, now):
     claimed = {name for spec in plan["checks"].values() for name in spec.get("jobs", [])}
     judge_commands("run", sorted({job["job"] for job in executed["jobs"]} - claimed), executed["jobs"], verdict)
     for check, spec in plan["checks"].items():
-        judge_check(check, spec, (plan, executed, faults, mutation), excluded, verdict)
+        judge_check(check, spec, (plan, executed, faults, mutation), verdict)
     details = [f"{check}: {message}" for check, _, message in verdict.problems]
     return verdict.status(), details, {check: verdict.status(check) for check in ("run", *plan["checks"])}
 

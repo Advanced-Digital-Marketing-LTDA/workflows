@@ -3,7 +3,7 @@ import gate
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from test_gate import DAY, day, exclusion, records
+from test_gate import DAY, records
 
 
 @st.composite
@@ -35,26 +35,18 @@ def test_a_required_test_outside_its_job_never_passes(key, shift, made, by):
     assert gate.judge(*record)[0] == "INCOMPLETE"
 
 
-@given(made=required(), status=st.sampled_from(gate.STATUSES), offset=st.integers(-400, 400))
-def test_an_exclusion_covers_only_a_skip(made, status, offset):
-    """An exclusion in force turns a skip into a pass when another test is left, and changes no other status."""
+@given(made=required(), status=st.sampled_from(gate.STATUSES))
+def test_only_a_pass_satisfies_a_required_test(made, status):
     record, row = made
     row["status"] = status
-    before = gate.judge(*record)[0]
-    record[0]["exclusions"] = [exclusion(row["id"], day(record[4], offset))]
-    after = gate.judge(*record)[0]
-    if offset < 0:
-        assert after == before
-    elif len(record[0]["tests"]) == 1:
-        assert after == "INCOMPLETE"
-    else:
-        assert after == ("PASS" if status == "skip" else before)
+    assert gate.judge(*record)[0] == ("PASS" if status == "pass" else "FAIL" if status == "fail" else "INCOMPLETE")
 
 
-@given(made=required(), excluded=st.booleans())
-def test_a_repeated_required_test_never_passes(made, excluded):
+@given(made=required(), repeat=st.booleans())
+def test_a_required_test_that_did_not_run_once_never_passes(made, repeat):
     record, row = made
-    record[1]["tests"].append(dict(row))
-    if excluded:
-        record[0]["exclusions"] = [exclusion(row["id"], day(record[4], 1))]
+    if repeat:
+        record[1]["tests"].append(dict(row))
+    else:
+        record[1]["tests"].remove(row)
     assert gate.judge(*record)[0] == "INCOMPLETE"
