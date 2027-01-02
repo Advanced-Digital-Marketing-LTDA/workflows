@@ -43,7 +43,7 @@ def conclude(record, texts):
     """The exit code and summary for these evidence.json texts."""
     with tempfile.TemporaryDirectory() as name:
         folder = fill(pathlib.Path(name), record, texts)
-        code = verdict.conclude(folder, record[4])
+        code = verdict.conclude(folder, record[4], record[0]["attempt"])
         return code, json.loads((folder / "output" / "summary.json").read_text(encoding="utf8"))
 
 
@@ -115,7 +115,7 @@ def command(record, texts, before):
         page = folder / "page.md"
         page.write_text(before, encoding="utf8")
         done = subprocess.run([sys.executable, "-B", verdict.__file__], cwd=folder,
-                              env={"GITHUB_STEP_SUMMARY": str(page)}, capture_output=True)
+                              env={"GITHUB_STEP_SUMMARY": str(page), "GITHUB_RUN_ATTEMPT": record[0]["attempt"]}, capture_output=True)
         made = json.loads((folder / "output" / "summary.json").read_text(encoding="utf8"))
         text = (folder / "output" / "summary.md").read_text(encoding="utf8")
         assert page.read_text(encoding="utf8") == before + text

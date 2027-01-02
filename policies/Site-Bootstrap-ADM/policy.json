@@ -1,0 +1,289 @@
+{
+  "service": "Site-Bootstrap-ADM",
+  "policy_version": "1",
+  "owner": "@Bonobo791",
+  "folder": "skills/site-bootstrap-adm/assets/site",
+  "node": "24.19.0",
+  "list": {
+    "commands": [
+      {
+        "name": "install the locked packages",
+        "run": "npm ci --ignore-scripts --no-audit --no-fund"
+      },
+      {
+        "name": "build",
+        "run": "SITE_URL=https://example.com PUBLIC_RECAPTCHA_SITE_KEY=test-site-key npm run build"
+      },
+      {
+        "name": "list the endpoint tests",
+        "run": "npx --no-install vitest list --json=vitest-list.json --no-static-parse"
+      },
+      {
+        "name": "list the browser tests",
+        "run": "npx --no-install playwright test --list --reporter=json > playwright-list.json"
+      }
+    ],
+    "reports": [
+      {
+        "kind": "vitest",
+        "path": "vitest-list.json"
+      },
+      {
+        "kind": "playwright",
+        "path": "playwright-list.json"
+      }
+    ]
+  },
+  "required": {
+    "pr": [
+      "build.clean",
+      "static.checks",
+      "security.scan",
+      "inventory.exact",
+      "core.valid",
+      "core.invalid",
+      "core.boundary",
+      "core.failure",
+      "integration.effect",
+      "acceptance.primary",
+      "fault.critical-detected"
+    ]
+  },
+  "checks": {
+    "build.clean": {
+      "jobs": [
+        "build"
+      ]
+    },
+    "static.checks": {
+      "jobs": [
+        "static"
+      ]
+    },
+    "security.scan": {
+      "jobs": [
+        "security"
+      ],
+      "findings": true
+    },
+    "inventory.exact": {
+      "inventory": true
+    },
+    "core.valid": {
+      "tests": [
+        "tests/contact-email.test.ts > a valid message reaches the owner once and can be answered",
+        "tests/contact-email.test.ts > spaces around a field change nothing in the email"
+      ]
+    },
+    "core.invalid": {
+      "tests": [
+        "tests/contact-limits.test.ts > a form with one unusable field sends nothing",
+        "tests/contact-limits.test.ts > a body that is not a JSON object sends nothing",
+        "tests/contact-refusals.test.ts > only a successful check of this form with a score of at least 0.5 sends the message",
+        "tests/contact-refusals.test.ts > a verdict with a missing part refuses the message"
+      ]
+    },
+    "core.boundary": {
+      "tests": [
+        "tests/contact-limits.test.ts > name is accepted exactly when its length is within the limits",
+        "tests/contact-limits.test.ts > message is accepted exactly when its length is within the limits",
+        "tests/contact-limits.test.ts > an email address is accepted only up to 320 characters",
+        "tests/contact-refusals.test.ts > only a successful check of this form with a score of at least 0.5 sends the message"
+      ]
+    },
+    "core.failure": {
+      "tests": [
+        "tests/contact-refusals.test.ts > a reCAPTCHA check without a verdict, or a form without a token, sends nothing",
+        "tests/contact-refusals.test.ts > a message that could not be sent is never reported as sent",
+        "tests/contact-refusals.test.ts > a missing setting never lets a message through or reports it as sent"
+      ]
+    },
+    "integration.effect": {
+      "tests": [
+        "tests/contact-email.test.ts > a valid message reaches the owner once and can be answered",
+        "tests/contact-email.test.ts > spaces around a field change nothing in the email"
+      ]
+    },
+    "acceptance.primary": {
+      "jobs": [
+        "browser"
+      ],
+      "tests": [
+        "tests/browser/site.spec.ts > a visitor sends a message with the mouse or a finger > [desktop]",
+        "tests/browser/site.spec.ts > a visitor sends a message with the mouse or a finger > [phone]",
+        "tests/browser/site.spec.ts > a visitor sends a message with the keyboard alone > [desktop]",
+        "tests/browser/site.spec.ts > a visitor sends a message with the keyboard alone > [phone]",
+        "tests/browser/site.spec.ts > a refused message is kept in the form and never looks sent > [desktop]",
+        "tests/browser/site.spec.ts > a refused message is kept in the form and never looks sent > [phone]",
+        "tests/browser/site.spec.ts > every page names itself as canonical, fits the screen and has only working links > [desktop]",
+        "tests/browser/site.spec.ts > every page names itself as canonical, fits the screen and has only working links > [phone]"
+      ]
+    },
+    "fault.critical-detected": {
+      "jobs": [
+        "faults"
+      ],
+      "faults": true
+    }
+  },
+  "jobs": {
+    "pr": {
+      "build": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "install the locked packages",
+            "run": "npm ci --ignore-scripts --no-audit --no-fund"
+          },
+          {
+            "name": "build",
+            "run": "SITE_URL=https://example.com PUBLIC_RECAPTCHA_SITE_KEY=test-site-key npm run build"
+          }
+        ]
+      },
+      "static": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "install the locked packages",
+            "run": "npm ci --ignore-scripts --no-audit --no-fund"
+          },
+          {
+            "name": "check the types",
+            "run": "npm run check"
+          }
+        ]
+      },
+      "security": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "scan",
+            "run": "bash \"$CHECKS/scan.sh\" ."
+          }
+        ],
+        "reports": [
+          {
+            "kind": "trivy",
+            "path": "trivy.json",
+            "check": "security.scan"
+          },
+          {
+            "kind": "gitleaks",
+            "path": "secrets.json",
+            "check": "security.scan"
+          },
+          {
+            "kind": "gitleaks",
+            "path": "new-secrets.json",
+            "check": "security.scan"
+          }
+        ]
+      },
+      "endpoint": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "install the locked packages",
+            "run": "npm ci --ignore-scripts --no-audit --no-fund"
+          },
+          {
+            "name": "test the contact form endpoint",
+            "run": "npx --no-install vitest run --reporter=default --reporter=json --outputFile=vitest.json"
+          }
+        ],
+        "reports": [
+          {
+            "kind": "vitest",
+            "path": "vitest.json"
+          }
+        ]
+      },
+      "browser": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "install the locked packages",
+            "run": "npm ci --ignore-scripts --no-audit --no-fund"
+          },
+          {
+            "name": "install Chromium",
+            "run": "npx --no-install playwright install chromium"
+          },
+          {
+            "name": "build",
+            "run": "SITE_URL=https://example.com PUBLIC_RECAPTCHA_SITE_KEY=test-site-key npm run build"
+          },
+          {
+            "name": "test the built site",
+            "run": "PLAYWRIGHT_JSON_OUTPUT_NAME=playwright.json npm run test:browser -- --reporter=list,json"
+          }
+        ],
+        "reports": [
+          {
+            "kind": "playwright",
+            "path": "playwright.json"
+          }
+        ]
+      },
+      "faults": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "install the locked packages",
+            "run": "npm ci --ignore-scripts --no-audit --no-fund"
+          }
+        ],
+        "breaks": {
+          "run": "npx --no-install vitest run --reporter=default --reporter=json --outputFile=vitest.json",
+          "kind": "vitest",
+          "path": "vitest.json"
+        }
+      }
+    }
+  },
+  "faults": [
+    {
+      "id": "a low reCAPTCHA score is accepted",
+      "tests": [
+        "tests/contact-refusals.test.ts > only a successful check of this form with a score of at least 0.5 sends the message"
+      ],
+      "patch": "--- a/src/lib/recaptcha.ts\n+++ b/src/lib/recaptcha.ts\n@@ -3,3 +3,3 @@\n // reCAPTCHA v3 gives each visit a score from 0 (bot) to 1 (person). Lower scores are rejected.\n-const MIN_SCORE = 0.5;\n+const MIN_SCORE = 0.4;\n \n"
+    },
+    {
+      "id": "a refused reCAPTCHA check is ignored",
+      "tests": [
+        "tests/contact-refusals.test.ts > only a successful check of this form with a score of at least 0.5 sends the message",
+        "tests/contact-refusals.test.ts > a verdict with a missing part refuses the message"
+      ],
+      "patch": "--- a/src/pages/api/contact.ts\n+++ b/src/pages/api/contact.ts\n@@ -32,3 +32,3 @@\n   try {\n-    if (!(await verifyRecaptcha(field(body, 'recaptchaToken'), 'contact'))) return reply(403, 'captcha');\n+    if (!(await verifyRecaptcha(field(body, 'recaptchaToken'), 'contact'))) console.error('refused');\n   } catch (error) {\n"
+    },
+    {
+      "id": "a message one character too long is accepted",
+      "tests": [
+        "tests/contact-limits.test.ts > message is accepted exactly when its length is within the limits"
+      ],
+      "patch": "--- a/src/pages/api/contact.ts\n+++ b/src/pages/api/contact.ts\n@@ -28,3 +28,3 @@\n     email.length <= 320 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) &&\n-    message.length >= 1 && message.length <= 2000;\n+    message.length >= 1 && message.length <= 2001;\n   if (!valid) return reply(400, 'invalid');\n"
+    },
+    {
+      "id": "a failed email is reported as sent",
+      "tests": [
+        "tests/contact-refusals.test.ts > a message that could not be sent is never reported as sent"
+      ],
+      "patch": "--- a/src/pages/api/contact.ts\n+++ b/src/pages/api/contact.ts\n@@ -66,3 +66,3 @@\n     console.error('Contact form: sending failed:', error instanceof Error ? error.message : error);\n-    return reply(502, 'send_failed');\n+    return reply(200);\n   }\n"
+    },
+    {
+      "id": "answers go to the website instead of the visitor",
+      "tests": [
+        "tests/contact-email.test.ts > a valid message reaches the owner once and can be answered"
+      ],
+      "patch": "--- a/src/pages/api/contact.ts\n+++ b/src/pages/api/contact.ts\n@@ -59,3 +59,3 @@\n         to: LEAD_TO,\n-        replyTo: { name, address: email },\n+        replyTo: { name, address: SMTP_USER },\n         subject: `Website message from ${name.replace(/[\\r\\n]+/g, ' ')}`,\n"
+    }
+  ]
+}

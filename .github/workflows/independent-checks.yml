@@ -1,0 +1,186 @@
+# Runs the testing standard on a pull request and gives one verdict. Setup and limits: docs/independent-checks.md.
+name: Independent checks
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  # Trusted: reads the policy and finds the commits, and fetches no code of the change.
+  context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      base: ${{ steps.find.outputs.base }}
+      revision: ${{ steps.find.outputs.revision }}
+      folder: ${{ steps.find.outputs.folder }}
+      node: ${{ steps.find.outputs.node }}
+      artifact: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: checks
+          persist-credentials: false
+      # The policy comes from main, so a new one applies at once. The code above stays at the pinned commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: main
+          path: approved
+          sparse-checkout: policies
+          persist-credentials: false
+      - id: find
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 checks/verify/context.py approved/policies context
+      - id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: context-${{ github.run_attempt }}
+          path: context
+          if-no-files-found: error
+
+  # Not trusted: runs code of the change, with no secret and a token that can only read.
+  list:
+    needs: context
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [base, head]
+    steps:
+      - &checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: checks
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.source == 'base' && needs.context.outputs.base || needs.context.outputs.revision }}
+          path: code
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ needs.context.outputs.node }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.context.outputs.artifact }}
+          path: context
+      - env:
+          BASE: ${{ needs.context.outputs.base }}
+          FOLDER: ${{ needs.context.outputs.folder }}
+          SOURCE: ${{ matrix.source }}
+        run: bash checks/verify/as-guest.sh code "$FOLDER" context/policy.json "listed/$SOURCE.json" listing.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: listed-${{ github.run_attempt }}-${{ matrix.source }}
+          path: listed
+          if-no-files-found: error
+
+  # Trusted: fixes what must run before any result exists.
+  plan:
+    needs: [context, list]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      artifact: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - *checks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.context.outputs.artifact }}
+          path: work
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: listed-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: work/listed
+      - id: plan
+        working-directory: work
+        run: python3 ../checks/verify/plan.py
+      - id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan-${{ github.run_attempt }}
+          path: work/plan.json
+          if-no-files-found: error
+
+  # Not trusted, like list. One machine for each shard.
+  run:
+    needs: [context, plan]
+    name: run ${{ matrix.job }} ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - *checks
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.context.outputs.revision }}
+          path: code
+          fetch-depth: 0
+          persist-credentials: false
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.artifact }}
+          path: plan
+      - env:
+          BASE: ${{ needs.context.outputs.base }}
+          FOLDER: ${{ needs.context.outputs.folder }}
+          JOB: ${{ matrix.job }}
+          SHARD: ${{ matrix.shard }}
+        run: bash checks/verify/as-guest.sh code "$FOLDER" plan/plan.json evidence/evidence.json collect.py "$JOB" "$SHARD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-${{ github.run_attempt }}-${{ matrix.job }}-${{ matrix.shard }}
+          path: evidence
+          if-no-files-found: error
+
+  # Trusted: the one required status. It never runs code of the change, and it always runs, because GitHub lets a skipped
+  # check through.
+  verdict:
+    needs: [context, list, plan, run]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - *checks
+      - if: needs.plan.outputs.artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.artifact }}
+          path: work
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: evidence-${{ github.run_attempt }}-*
+          path: work/evidence
+      - run: mkdir -p work && cd work && python3 ../checks/verify/verdict.py
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verdict-${{ github.run_attempt }}
+          path: work/output

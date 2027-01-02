@@ -35,10 +35,13 @@ def render(summary):
         "| Check | Result |", "|---|---|",
         *(f"| `{clean(name)}` | {result} |" for name, result in summary["checks"].items()), "",
         f"Tests: {tests['completed']} of {tests['planned']} planned ran.",
-        f"Mutants on new code: {mutation['tested']} of {mutation['found']} tested. Official score {percent(mutation['official'])}, "
-        f"strict score {percent(mutation['strict'])}. Timeouts {mutation['timeouts']}, build errors {mutation['build_errors']}, "
-        f"invalid {mutation['invalid']}.",
     ]
+    if mutation["found"] is not None:
+        lines += [
+            f"Mutants on new code: {mutation['tested']} of {mutation['found']} tested. Official score {percent(mutation['official'])}, "
+            f"strict score {percent(mutation['strict'])}. Timeouts {mutation['timeouts']}, build errors {mutation['build_errors']}, "
+            f"invalid {mutation['invalid']}.",
+        ]
     if summary["details"]:
         lines += ["", "### What is wrong", "", *(f"- `{clean(detail)}`" for detail in summary["details"])]
     return "\n".join(lines) + "\n"

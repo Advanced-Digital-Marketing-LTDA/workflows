@@ -111,6 +111,7 @@ def listed_by_playwright(report, root):
 
 
 TESTS = {"vitest": vitest, "playwright": playwright}
+LISTS = {"vitest": listed_by_vitest, "playwright": listed_by_playwright}
 FINDINGS = {"trivy": trivy, "gitleaks": gitleaks}
 
 
@@ -153,7 +154,9 @@ def measure(breaks, root, extra):
 
 
 def patch(root, text, *options):
-    subprocess.run(["git", "apply", "--whitespace=nowarn", *options, "-"], cwd=root, input=text.encode(), check=True)
+    """Applies a patch whose paths start at root, also when root is a folder inside a repository."""
+    subprocess.run(["git", "apply", "--whitespace=nowarn", *options, "-"], cwd=root, input=text.encode(), check=True,
+                   env={**os.environ, "GIT_CEILING_DIRECTORIES": str(root.parent)})
 
 
 def try_faults(plan, breaks, root, extra):
