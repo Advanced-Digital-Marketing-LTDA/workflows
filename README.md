@@ -79,6 +79,12 @@ one grouped upgrade PR; review, merge and successful main RewardGuard CI advance
 Existing SHA-pinned callers require a one-time migration. See
 [`docs/rewardguard.md`](docs/rewardguard.md) for setup, promotion gates and rollback.
 
+## Independent checks
+
+`.github/workflows/independent-checks.yml` runs the testing standard on a pull request and gives one verdict: PASS, FAIL or
+INCOMPLETE. What must run is in `policies/`, where the tested repository cannot change it, and the validator is in `verify/`.
+See [`docs/independent-checks.md`](docs/independent-checks.md) for setup and limits.
+
 ## Verify tests
 
 The [`verify-tests`](verify-tests/action.yml) action fails a pull request when a new or changed unit test runs the code

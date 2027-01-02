@@ -1,4 +1,6 @@
-# Review ownership for CI and RewardGuard configuration.
+# Review ownership for CI, the testing standard and RewardGuard configuration.
 /.github/ @Bonobo791
+/policies/ @Bonobo791
+/verify/ @Bonobo791
 /.rewardguard.toml @Bonobo791
 

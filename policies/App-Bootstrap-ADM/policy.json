@@ -1,0 +1,96 @@
+{
+  "service": "App-Bootstrap-ADM",
+  "policy_version": "1",
+  "owner": "@Bonobo791",
+  "folder": "skills/app-bootstrap-adm/assets/app",
+  "node": "24.19.0",
+  "list": {
+    "commands": [],
+    "reports": []
+  },
+  "required": {
+    "pr": [
+      "build.clean",
+      "static.checks",
+      "security.scan"
+    ]
+  },
+  "checks": {
+    "build.clean": {
+      "jobs": [
+        "build"
+      ]
+    },
+    "static.checks": {
+      "jobs": [
+        "static"
+      ]
+    },
+    "security.scan": {
+      "jobs": [
+        "security"
+      ],
+      "findings": true
+    }
+  },
+  "jobs": {
+    "pr": {
+      "build": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "install the locked packages",
+            "run": "npm ci --ignore-scripts --no-audit --no-fund"
+          },
+          {
+            "name": "build",
+            "run": "SOURCE_COMMIT=$(git rev-parse HEAD) npm run build"
+          }
+        ]
+      },
+      "static": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "install the locked packages",
+            "run": "npm ci --ignore-scripts --no-audit --no-fund"
+          },
+          {
+            "name": "check the types",
+            "run": "SOURCE_COMMIT=$(git rev-parse HEAD) npm run check"
+          }
+        ]
+      },
+      "security": {
+        "shards": 1,
+        "artifact": false,
+        "commands": [
+          {
+            "name": "scan",
+            "run": "bash \"$CHECKS/scan.sh\" ."
+          }
+        ],
+        "reports": [
+          {
+            "kind": "trivy",
+            "path": "trivy.json",
+            "check": "security.scan"
+          },
+          {
+            "kind": "gitleaks",
+            "path": "secrets.json",
+            "check": "security.scan"
+          },
+          {
+            "kind": "gitleaks",
+            "path": "new-secrets.json",
+            "check": "security.scan"
+          }
+        ]
+      }
+    }
+  },
+  "faults": []
+}
