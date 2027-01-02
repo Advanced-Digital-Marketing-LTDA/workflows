@@ -31,6 +31,11 @@ def number(value):
     return type(value) is int and value >= 0
 
 
+def first(attempt):
+    """Whether a result is from the first attempt. No check accepts a retry."""
+    return type(attempt) is int and attempt == 1
+
+
 def unique(values, name):
     """The values as a set. They must be non-empty texts without repeats."""
     require(type(values) is list and all(map(text, values)), f"{name} must be a list of names")
@@ -131,7 +136,7 @@ def judge_commands(check, names, jobs, verdict):
 def judge_row(check, row, window, excluded, verdict):
     """One test ran once, in its job's time, and passed. Only an excluded test may be skipped."""
     name, status = row["id"], row["status"]
-    if type(row["attempt"]) is not int or row["attempt"] != 1:
+    if not first(row["attempt"]):
         verdict.incomplete(check, f"retry needs review: {name}")
     if status not in STATUSES:
         verdict.incomplete(check, f"unknown status of {name}")
