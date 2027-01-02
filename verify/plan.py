@@ -1,10 +1,10 @@
 """Builds plan.json from the approved policy, before any result is read. Run it only in a trusted job."""
-from gate import STAGES, active, number, require, text, unique
+from gate import STAGES, number, require, text, unique
 
 
 def build(policy, context, listed, mutants):
     """
-    context: repo, run, attempt, base, head, revision, stage, created and today.
+    context: repo, run, attempt, base, head, revision, stage and created.
     listed: the test IDs of the base branch and of the change, each as its runner lists them.
     mutants: how many mutants the new code has.
     """
@@ -17,7 +17,7 @@ def build(policy, context, listed, mutants):
     require(required, "the policy requires no check at this stage")
     require(required <= set(policy["checks"]), f"checks without a definition: {', '.join(sorted(required - set(policy['checks'])))}")
     checks = {name: policy["checks"][name] for name in policy["required"][stage]}
-    active(policy["exclusions"], context["today"])
+    require("exclusions" not in policy, "nothing can be excluded from the checks")
     require(number(mutants), "the number of mutants is unknown")
     tests = set()
     for name, spec in checks.items():
@@ -29,5 +29,5 @@ def build(policy, context, listed, mutants):
         **{key: context[key] for key in ("repo", "run", "attempt", "base", "head", "revision", "created")},
         "jobs": policy["jobs"][stage], "checks": checks, "tests": sorted(tests),
         "faults": [{key: fault[key] for key in ("id", "tests", "patch")} for fault in policy["faults"]],
-        "mutants": mutants, "exclusions": policy["exclusions"],
+        "mutants": mutants,
     }

@@ -1,6 +1,5 @@
 """Properties of the validator over generated records: undamaged ones pass in any order, and damaged ones never do."""
 import copy
-import datetime
 import json
 
 import gate
@@ -17,10 +16,6 @@ DAY = 86_400_000
 names = st.text("abcdefgh.-_/ >é1", min_size=1, max_size=12).filter(str.strip)
 shas = st.text("0123456789abcdef", min_size=40, max_size=40)
 some_names = st.lists(names, min_size=1, max_size=5, unique=True)
-
-
-def day(now, offset):
-    return (datetime.datetime.fromtimestamp(now / 1000, datetime.UTC).date() + datetime.timedelta(days=offset)).isoformat()
 
 
 def span(draw, low, high):
@@ -72,17 +67,13 @@ def records(draw, faults=True):
         checks["fault"] = {"faults": True}
     plan = {"service": draw(names), "policy_version": draw(names), "stage": draw(st.sampled_from(gate.STAGES)), **identity,
             "created": created, "jobs": jobs, "checks": checks, "tests": tests, "faults": planned_faults,
-            "mutants": total, "exclusions": []}
+            "mutants": total}
     return [plan, {"jobs": rows, "tests": ran, "findings": []}, tried,
             {"total": total, "chosen": len(mutants), "results": mutants}, now]
 
 
 def mutant_rows(statuses):
     return [{"id": str(at), "status": status} for at, status in enumerate(statuses)]
-
-
-def exclusion(name, until):
-    return {"id": name, "owner": "owner", "reason": "reason", "control": "control", "until": until}
 
 
 @given(record=records(), data=st.data())
@@ -223,42 +214,23 @@ def test_tests_must_pass_again_after_a_break(record, data, status):
     assert gate.judge(*record)[0] == "INCOMPLETE"
 
 
-@given(record=records(), name=names, title=names, planned=st.booleans(), offset=st.integers(-400, 400))
-def test_only_an_exclusion_in_force_covers_a_finding(record, name, title, planned, offset):
-    assume(name not in record[0]["tests"])
+@given(record=records(), name=names, title=names, planned=st.booleans())
+def test_every_finding_blocks(record, name, title, planned):
     record[1]["findings"].append({"check": "scan" if planned else "other", "id": name, "title": title})
     assert gate.judge(*record)[0] == ("FAIL" if planned else "INCOMPLETE")
-    record[0]["exclusions"] = [exclusion(name, day(record[4], offset))]
-    assert gate.judge(*record)[0] == ("INCOMPLETE" if not planned else "PASS" if offset >= 0 else "FAIL")
 
 
-@pytest.mark.parametrize("how", ["skip", "remove"])
-@given(record=records(faults=False), data=st.data(), offset=st.integers(-400, 400))
-def test_only_an_exclusion_in_force_covers_a_test(how, record, data, offset):
+@given(record=records(), data=st.data(), extra=st.lists(names, max_size=3))
+def test_a_plan_that_excludes_anything_never_passes(record, data, extra):
+    """Whether the excluded test passed, was skipped or is missing, and also when the list is empty."""
     row = data.draw(st.sampled_from(record[1]["tests"]))
-    if how == "skip":
-        row["status"] = "skip"
-    else:
+    how = data.draw(st.sampled_from(["pass", "skip", "remove"]))
+    if how == "remove":
         record[1]["tests"].remove(row)
-    assert gate.judge(*record)[0] == "INCOMPLETE"
-    record[0]["exclusions"] = [exclusion(row["id"], day(record[4], offset))]
-    # A check with no test left proves nothing, whatever is excluded.
-    left = set(record[0]["checks"]["core"]["tests"]) - {row["id"]}
-    assert gate.judge(*record)[0] == ("PASS" if offset >= 0 and left else "INCOMPLETE")
-
-
-@given(record=records(), data=st.data())
-def test_an_exclusion_does_not_cover_a_failure(record, data):
-    row = data.draw(st.sampled_from(record[1]["tests"]))
-    row["status"] = "fail"
-    record[0]["exclusions"] = [exclusion(row["id"], day(record[4], 1))]
-    assert gate.judge(*record)[0] != "PASS"
-
-
-@pytest.mark.parametrize("key", ["id", "owner", "reason", "control", "until"])
-@given(record=records(), name=names, value=st.none() | st.sampled_from(["", " "]))
-def test_an_exclusion_needs_every_field(key, record, name, value):
-    record[0]["exclusions"] = [exclusion(name, day(record[4], 1)) | {key: value}]
+    else:
+        row["status"] = how
+    record[0]["exclusions"] = [{"id": name, "owner": name, "reason": name, "control": name, "until": "9999-12-31"}
+                               for name in data.draw(st.sampled_from([[], [row["id"]], extra]))]
     assert gate.judge(*record)[0] == "INCOMPLETE"
 
 
@@ -385,10 +357,10 @@ def policies(draw):
     checks = {name: {"tests": draw(some_names)} for name in draw(some_names)}
     policy = {"service": draw(st.text("abcXYZ-", min_size=1)), "policy_version": draw(names), "owner": draw(names),
               "required": {stage: some_of(draw, sorted(checks)) for stage in gate.STAGES}, "checks": checks,
-              "jobs": {stage: {"run": {"shards": 1}} for stage in gate.STAGES}, "faults": [], "exclusions": []}
+              "jobs": {stage: {"run": {"shards": 1}} for stage in gate.STAGES}, "faults": []}
     context = {key: draw(shas) for key in ("base", "head", "revision")}
     context |= {"repo": f"{draw(st.sampled_from(['a', 'b']))}/{policy['service']}", "run": "1", "attempt": "1",
-                "stage": draw(st.sampled_from(gate.STAGES)), "created": 1, "today": datetime.date(2000, 1, 1)}
+                "stage": draw(st.sampled_from(gate.STAGES)), "created": 1}
     return policy, context, {source: draw(st.lists(names, unique=True)) for source in ("base", "head")}
 
 
@@ -415,8 +387,8 @@ def test_a_change_cannot_take_a_test_out_of_the_plan(made, data):
 
 @pytest.mark.parametrize("damage", ["service", "policy_version", "owner", "required", "unknown", "repo", "stage", "repeat",
                                     "mutants", "exclusion"])
-@given(made=policies(), name=names)
-def test_a_policy_that_does_not_fit_makes_no_plan(damage, made, name):
+@given(made=policies(), name=names, data=st.data())
+def test_a_policy_that_does_not_fit_makes_no_plan(damage, made, name, data):
     policy, context, listed = made
     if damage in ("service", "policy_version", "owner"):
         policy[damage] = " "
@@ -431,7 +403,7 @@ def test_a_policy_that_does_not_fit_makes_no_plan(damage, made, name):
     elif damage == "repeat":
         listed["base"] = [name, name]
     elif damage == "exclusion":
-        policy["exclusions"] = [{"id": name}]
+        policy["exclusions"] = data.draw(st.sampled_from([[], [{"id": name}]]))
     with pytest.raises(ValueError):
         planner.build(policy, context, listed, -1 if damage == "mutants" else 0)
 
